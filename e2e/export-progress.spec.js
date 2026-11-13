@@ -80,8 +80,10 @@ test.describe('Export progress reporting', () => {
 
     const downloads = await runPlateExport(page, {
       configure: async () => {
-        await page.locator('input[name="export-booklet-layout"][value="folio"]').click();
+        // Pick the paper first: folio is disabled while the dialog's default
+        // "Current image size" target is too small for a folio spread.
         await page.selectOption('#export-target-size', 'letter');
+        await page.locator('input[name="export-booklet-layout"][value="folio"]').click();
       },
     });
 
