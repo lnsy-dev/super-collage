@@ -28,8 +28,11 @@ test('export all pages as booklet downloads sheets', async ({ page }) => {
   await expect(page.locator('#export-dialog')).toBeVisible();
 
   // Select booklet options (binding is always saddle-stitch; no UI choice).
-  await page.locator('input[name="export-booklet-layout"][value="folio"]').click();
+  // Choose the paper first: booklet layouts are disabled until the selected
+  // paper can fit the pages unscaled (the dialog opens on "Current image
+  // size", which is too small for a folio spread).
   await page.selectOption('#export-target-size', 'letter');
+  await page.locator('input[name="export-booklet-layout"][value="folio"]').click();
 
   // Wait for downloads.
   const [download1] = await Promise.all([
