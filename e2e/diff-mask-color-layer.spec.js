@@ -503,6 +503,47 @@ test.describe('Difference mask pair: painting', () => {
       return pixel ? pixel.r - pixel.g : -999;
     }, { timeout: 10000 }).toBeGreaterThan(80);
   });
+
+  test('one undo restores the stroke on both mask and color copy', async ({ page }) => {
+    const ids = await setupTrio(page, 'Diff Mask Paint Undo');
+
+    // Brush the mask center through the real pointer pipeline.
+    await page.evaluate(() => window.UI.setTool('mask-draw'));
+    await page.waitForFunction(() => window.State.tool === 'mask-draw', null, { timeout: 5000 });
+    await selectLayer(page, ids.maskId);
+    const pt = await layerClientPoint(page, ids.maskId, 0.5, 0.5);
+    await page.evaluate(({ clientX, clientY }) => {
+      const el = document.getElementById('interaction-overlay');
+      const orig = el.setPointerCapture;
+      el.setPointerCapture = () => {}; // synthetic pointerId: no active pointer to capture
+      const opts = { pointerId: 42, isPrimary: true, bubbles: true, cancelable: true, buttons: 1 };
+      el.dispatchEvent(new PointerEvent('pointerdown', { ...opts, clientX, clientY }));
+      el.dispatchEvent(new PointerEvent('pointerup', { ...opts, clientX, clientY, buttons: 0 }));
+      el.setPointerCapture = orig;
+    }, pt);
+
+    const centerAlpha = ([maskId, colorId]) => page.evaluate(([mid, cid]) => {
+      const read = (l) => {
+        const ctx = l._maskCanvas?.getContext('2d');
+        if (!ctx) return null;
+        return ctx.getImageData(Math.floor(l._maskCanvas.width / 2), Math.floor(l._maskCanvas.height / 2), 1, 1).data[3];
+      };
+      const byId = id => window.State.layers.find(x => x.id === id);
+      return { mask: read(byId(mid)), color: read(byId(cid)) };
+    }, [maskId, colorId]);
+
+    // The stroke painted both group members…
+    await expect.poll(async () => (await centerAlpha([ids.maskId, ids.colorId])).mask, { timeout: 10000 }).toBe(0);
+    expect((await centerAlpha([ids.maskId, ids.colorId])).color).toBe(0);
+
+    // …and ONE undo restores both — the stroke pushed a single group
+    // snapshot, not one entry per painted layer.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Control+z');
+    const undone = await centerAlpha([ids.maskId, ids.colorId]);
+    expect(undone.mask).toBe(255);
+    expect(undone.color).toBe(255);
+  });
 });
 
 /* ═══════════════════════════════════════════════════════════════════

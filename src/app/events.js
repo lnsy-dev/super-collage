@@ -9,7 +9,7 @@ import { MaskEngine } from './mask-engine.js';
 import { drawShapePath, rerenderShapeLayer } from './shape-utils.js';
 import { LayerManager } from './layer-manager.js';
 import { ImageProcessor } from './image-processor.js';
-import { undo, redo, pushUndo, snapshotLayer, pushUndoWithMask } from './undo.js';
+import { undo, redo, pushUndo, snapshotLayer, pushUndoGroup } from './undo.js';
 import { handleAction, applyMargins, applyGrid, updateViewMenuLabels, applyColorManagerChanges, hideColorManagerDialog, addColorManagerRow, showColorManagerDialog, resetColorManagerToDefaults } from './actions.js';
 import { CANVAS_W, CANVAS_H, CANVAS_PAD, RISO_COLORS, PAGE_SIZE_DIMS, formatPageSizeLabel } from './constants.js';
 import { showProjectDialog, hideProjectDialog, showCreateDialog, hideCreateDialog, _selProjectId, openProject, loadProjectList, updateExportLayoutInfo, updateCompositeLayoutInfo } from './project-manager.js';
@@ -471,7 +471,7 @@ async function onPointerDown(e) {
     // anchor is the stroke's start point (cleared again in onPointerUp).
     State.maskShiftAnchor = e.shiftKey ? { x, y } : null;
     const group = getPaintGroup(layer);
-    for (const l of group) pushUndoWithMask(l);
+    pushUndoGroup(group);
     for (const l of group) {
       const local = Transform.toLocal(x, y, l, State.zoom);
       const lx = local.x * (l.naturalWidth / l.width);

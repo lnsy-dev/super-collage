@@ -8,7 +8,7 @@ import { Renderer } from './renderer.js';
 import { LayerManager } from './layer-manager.js';
 import { Layer } from './layer.js';
 import { MaskEngine } from './mask-engine.js';
-import { undo, redo, pushUndo, snapshotLayer, pushUndoWithMask, pushUndoState } from './undo.js';
+import { undo, redo, pushUndo, snapshotLayer, pushUndoGroup, pushUndoState } from './undo.js';
 import { showProjectDialog, showExportDialog, showCompositeExportDialog } from './project-manager.js';
 import { ProjectIO } from './project-io.js';
 import { showScreentoneDialog } from './screentone-manager.js';
@@ -463,8 +463,8 @@ export async function handleAction(action, value = null) {
     }
     case 'clear-mask': {
       if (!layer) break;
+      pushUndoGroup(getPaintGroup(layer));
       for (const l of getPaintGroup(layer)) {
-        pushUndoWithMask(l);
         MaskEngine.clearMask(l);
         DB.saveMask(l);
       }
@@ -473,8 +473,8 @@ export async function handleAction(action, value = null) {
     }
     case 'fill-mask': {
       if (!layer) break;
+      pushUndoGroup(getPaintGroup(layer));
       for (const l of getPaintGroup(layer)) {
-        pushUndoWithMask(l);
         MaskEngine.fillMask(l);
         DB.saveMask(l);
       }
@@ -483,8 +483,8 @@ export async function handleAction(action, value = null) {
     }
     case 'invert-mask': {
       if (!layer) break;
+      pushUndoGroup(getPaintGroup(layer));
       for (const l of getPaintGroup(layer)) {
-        pushUndoWithMask(l);
         MaskEngine.invertMask(l);
         DB.saveMask(l);
       }
