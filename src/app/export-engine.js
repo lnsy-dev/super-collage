@@ -214,6 +214,22 @@ export const ExportEngine = {
     return new Set(DEFAULT_RISO_COLORS.map(c => c.hex.toUpperCase()));
   },
 
+  // True when the color is, within mixInks' per-ink integer rounding, one of
+  // the factory inks (e.g. #000000 sits 1/255 from the Black drum #010101).
+  // Such a color prints as that single ink's plate — a multi-ink "fit" for it
+  // is degenerate: the extra inks only shave the last rounding unit off a
+  // color one drum already produces, and splitting would drop the layer from
+  // its intended near-factory plate.
+  _nearFactoryInk(hex) {
+    if (!hex) return false;
+    const { r, g, b } = hexToRgb(hex);
+    return DEFAULT_RISO_COLORS.some(c => {
+      if (c.hex.toUpperCase() === '#FFFFFF') return false;
+      const ir = hexToRgb(c.hex);
+      return Math.abs(r - ir.r) <= 1 && Math.abs(g - ir.g) <= 1 && Math.abs(b - ir.b) <= 1;
+    });
+  },
+
   // The printable inks a custom mix can be decomposed into: the palette's
   // factory riso inks. Custom palette inks are excluded — a mix of mixes
   // must resolve all the way down to drums the machine actually has.
@@ -237,6 +253,9 @@ export const ExportEngine = {
     const entry = this._paletteEntry(hex);
     if (!entry) return null;
     if (this._factoryInkHexes().has(entry.hex.toUpperCase())) return null;
+    // A legacy saved ink that is really one factory ink (within rounding)
+    // keeps its own plate instead of a degenerate multi-ink split.
+    if (this._nearFactoryInk(entry.hex)) return null;
 
     const recipe = entry.inks && typeof entry.inks === 'object' ? entry.inks : null;
     if (recipe) {
@@ -361,6 +380,9 @@ export const ExportEngine = {
     // Skip exact factory single-ink colors (common fast path). Custom
     // palette inks never reach here — _mixedInkEntries decomposes them.
     if (this._factoryInkHexes().has(hex.toUpperCase())) return null;
+    // Same for colors within rounding of a factory ink (#000000 → Black):
+    // their multi-ink "fits" are degenerate and would drop the plate.
+    if (this._nearFactoryInk(hex)) return null;
     let fit;
     try {
       // Fit against factory inks only: every fitted component must be a
