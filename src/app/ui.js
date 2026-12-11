@@ -337,9 +337,13 @@ export const UI = {
     }
     for (const rc of RISO_COLORS) {
       if (rc.hex === '#FFFFFF') continue;
+      // Mixed inks carry the recipe that produced them; mark them so the
+      // double-click-to-edit affordance is discoverable.
+      const mixed = !!(rc.inks && Object.keys(rc.inks).length > 0);
       const sw = document.createElement('div');
-      sw.className = 'color-swatch' + (rc.hex === selectedHex ? ' selected' : '');
+      sw.className = 'color-swatch' + (rc.hex === selectedHex ? ' selected' : '') + (mixed ? ' mixed-ink' : '');
       sw.dataset.color = rc.hex;
+      if (mixed) sw.dataset.mixed = '1';
       sw.style.background = rc.hex;
       sw.title = rc.name;
       container.appendChild(sw);

@@ -23,7 +23,7 @@ import { TextEditor } from './text-editor.js';
 import { TypeSetRenderer } from 'type-set';
 import { defaultSepAngles, defaultPosterizeConfig, defaultCmykishConfig, rebuildLayerSepPlates } from './separation-methods.js';
 import { isSnapEnabled, snapPageValue, snapOverlayPoint, snapMoveCorrection } from './grid-snap.js';
-import { BucketTool, showBucketMixDialog } from './color-layer.js';
+import { BucketTool, showBucketMixDialog, editMixedPaletteInk } from './color-layer.js';
 import { syncTextLayerName } from './layer.js';
 
 /* ─── MULTI-TOUCH POINTER TRACKING ─────────────────────────────────
@@ -1363,11 +1363,18 @@ export function wireControls() {
     await applySolidColorToSelected(sw.dataset.color);
   });
 
-  // Double-click a palette swatch to edit that color (rename or re-tint
-  // it in the Edit Colors manager, opened on the matching row).
+  // Double-click a palette swatch to edit that color. A mixed ink (a
+  // palette entry with a stored recipe) re-opens the Mix Ink window
+  // pre-loaded with its recipe; saving there updates the ink and every
+  // layer printing it. Plain colors open the Edit Colors manager on the
+  // matching row (rename or re-tint).
   document.getElementById('color-swatches')?.addEventListener('dblclick', async e => {
     const sw = e.target.closest('.color-swatch');
     if (!sw) return;
+    const entry = RISO_COLORS.find(c =>
+      c.hex.toUpperCase() === sw.dataset.color?.toUpperCase() &&
+      c.inks && Object.keys(c.inks).length > 0);
+    if (entry && editMixedPaletteInk(entry.hex)) return;
     showColorManagerDialog();
     const row = document.querySelector(
       `#color-manager-list .color-manager-row[data-original-hex="${sw.dataset.color}"]`);
@@ -1617,6 +1624,15 @@ export function wireControls() {
     if (!layers.length) return;
     const shapeLayers = layers.filter(l => l.isShape && !l.isColorSeparation);
     const normalLayers = layers.filter(l => !(l.isShape && !l.isColorSeparation));
+    // No-op when every selected layer already prints this ink: re-applying
+    // would push undo snapshots and re-render the palette strip for no
+    // visible change — and the re-render drops the clicked swatch element,
+    // so a following dblclick would never land on it (double-clicking a
+    // palette color to edit it must survive that).
+    const currentInk = l => (l.isShape && !l.isColorSeparation)
+      ? (l.shapeHasFill ? (l.shapeFillColor || l.color) : l.shapeStrokeColor)
+      : l.color;
+    if (layers.every(l => (currentInk(l) || '').toUpperCase() === hex.toUpperCase())) return;
     for (const l of normalLayers) {
       pushUndo(snapshotLayer(l));
       l.color = hex;

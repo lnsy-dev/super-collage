@@ -709,6 +709,22 @@ input[type="number"]:focus { border-color: var(--ink); }
 .color-swatch.selected {
   box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--accent);
 }
+/* Mixed (recipe) ink swatch: double-click re-opens the Mix Ink window
+   with that ink's settings, so mark it with a small paper dot. */
+.color-swatch.mixed-ink {
+  position: relative;
+}
+.color-swatch.mixed-ink::after {
+  content: '';
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--paper, #fff);
+  border: 1px solid rgba(0, 0, 0, 0.35);
+}
 /* "+" add-ink button at the end of the palette view */
 .color-swatch-add {
   width: 20px; height: 20px;

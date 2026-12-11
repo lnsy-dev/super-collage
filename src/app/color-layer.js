@@ -39,6 +39,11 @@ import { PageManager } from './page-manager.js';
 import { UI } from './ui.js';
 import { pushUndoState, pushUndoWithRaster } from './undo.js';
 import { hexToRgb, rgbToHex } from '../utils/color.js';
+import { applyInkChangeToRecord, replaceInkInPalette, mixInks } from './ink-edit.js';
+
+// The subtractive mix simulation lives in the DOM-free ink-edit module so
+// unit tests can exercise it directly; keep it on color-layer's surface.
+export { mixInks };
 
 // The composite raster is analyzed at a reduced resolution to keep the
 // flood fill fast on 600 dpi pages; the region mask is upscaled onto the
@@ -50,30 +55,6 @@ const FILL_TOLERANCE = 60;
 // A single click fills after this delay; a second click inside the
 // window cancels it and the following dblclick does a full-page fill.
 const DOUBLE_CLICK_WINDOW = 220;
-
-const fillTint = (v, ink, amount) => v * (1 - amount * (1 - ink / 255));
-
-/**
- * Simulate the subtractive mix of risograph inks. Each ink contributes
- * a coverage (0-100); inks multiply over paper, matching the alpha
- * weighted multiply used by blend_subtractive in the WASM module, so a
- * 100% coverage stack looks like the same inks printed on top of each
- * other.
- * @param {Array<{hex: string, amount: number}>} inks
- */
-export function mixInks(inks) {
-  let r = 255, g = 255, b = 255;
-  for (const { hex, amount } of inks) {
-    if (hex.toUpperCase() === '#FFFFFF') continue;
-    const a = Math.max(0, Math.min(100, amount)) / 100;
-    if (a <= 0) continue;
-    const { r: ir, g: ig, b: ib } = hexToRgb(hex);
-    r = fillTint(r, ir, a);
-    g = fillTint(g, ig, a);
-    b = fillTint(b, ib, a);
-  }
-  return rgbToHex(r, g, b);
-}
 
 /** Current mixed ink from the per-ink coverage state. */
 export function currentBucketColor() {
@@ -170,6 +151,10 @@ function buildInkSliders() {
 }
 
 export function showBucketMixDialog() {
+  // A fresh open always mixes a new ink; editing a saved ink goes through
+  // editMixedPaletteInk, which sets editingInkHex after this point.
+  editingInkHex = null;
+  setMixDialogTitle('Mix Ink');
   const nameInput = bucketInkNameInput();
   if (nameInput) {
     nameInput.value = '';
@@ -196,8 +181,160 @@ export function resetBucketInks() {
  * alone would strand them — then close the dialog without saving.
  */
 export function cancelBucketMix() {
+  editingInkHex = null;
+  setMixDialogTitle('Mix Ink');
   resetBucketInks();
   hideBucketMixDialog();
+}
+
+/* ─── EDIT A SAVED MIXED INK ────────────────────────────────────────
+   Double-clicking a mixed ink in the palette re-opens the Mix Ink
+   window pre-loaded with that ink's recipe. While editingInkHex is set,
+   the dialog edits the palette entry instead of mixing a new ink:
+   Save updates the entry and every layer printing it (see
+   updateBucketInkInPalette); Cancel discards the slider edits. */
+
+// Palette hex of the ink being edited, or null when mixing a new one.
+let editingInkHex = null;
+
+/** True while the Mix Ink dialog edits an existing palette ink. */
+export function isEditingPaletteInk() {
+  return editingInkHex !== null;
+}
+
+function setMixDialogTitle(title) {
+  const el = document.querySelector('#paint-bucket-dialog .dialog-title');
+  if (el) el.textContent = title;
+}
+
+/**
+ * A palette entry is a "mixed ink" when it stores the recipe that
+ * produced it (factory colors don't).
+ */
+function isMixedInkEntry(c) {
+  return c.inks && Object.keys(c.inks).length > 0;
+}
+
+/**
+ * Re-open the Mix Ink dialog pre-loaded with a saved mixed ink's recipe:
+ * sliders start at the stored coverages, the name field holds the ink's
+ * name, and the title reads "Edit Ink". Saving then updates that palette
+ * entry (and every layer printing it) instead of adding a new ink.
+ * @param {string} hex - the palette entry's hex (case-insensitive)
+ * @returns {boolean} true when the hex is a mixed palette ink and the
+ *   dialog was switched into edit mode
+ */
+export function editMixedPaletteInk(hex) {
+  const key = (hex || '').toUpperCase();
+  const entry = RISO_COLORS.find(c => c.hex.toUpperCase() === key && isMixedInkEntry(c));
+  if (!entry) return false;
+
+  editingInkHex = entry.hex.toUpperCase();
+  // Seed the live bucket mix from the stored recipe: the sliders read
+  // (and write through to) State.bucketInks.
+  State.bucketInks = Object.fromEntries(Object.entries(entry.inks)
+    .map(([inkHex, amount]) => [inkHex, amount]));
+  setMixDialogTitle('Edit Ink');
+  const nameInput = bucketInkNameInput();
+  if (nameInput) {
+    nameInput.value = entry.name || '';
+    highlightBucketInkName(false);
+  }
+  buildInkSliders();
+  document.getElementById('paint-bucket-dialog')?.classList.remove('hidden');
+  updateMixPreview();
+  return true;
+}
+
+/**
+ * Save the Mix Ink dialog while it edits an existing palette ink: rename
+ * the entry, recompute its hex from the edited recipe, persist both
+ * palette stores, and retint every layer (live and on other pages)
+ * printing with the ink.
+ *
+ * @returns {'updated'|'missing-name'|'empty'} 'empty' means the edited
+ *   recipe has no inks left (the mix would be blank paper) and nothing
+ *   was stored.
+ */
+async function updateBucketInkInPalette() {
+  const nameInput = bucketInkNameInput();
+  const name = (nameInput?.value || '').trim();
+
+  // Naming stays mandatory, exactly like saving a new ink.
+  if (!name) {
+    highlightBucketInkName(true);
+    nameInput?.focus();
+    return 'missing-name';
+  }
+
+  const inks = getActiveMixedInks();
+  if (!Object.keys(inks).length) {
+    alert('Mix at least one ink.');
+    return 'empty';
+  }
+
+  const oldHex = editingInkHex;
+  const newHex = currentBucketColor().toUpperCase();
+  const updated = { name, hex: newHex, pantone: '', inks: { ...inks } };
+
+  // Global setting: persists between projects.
+  const setting = await DB.getSetting('risoColors');
+  const globalColors = Array.isArray(setting?.value) ? setting.value : DEFAULT_RISO_COLORS.map(c => ({ ...c }));
+  const globalColorsNew = replaceInkInPalette(globalColors, oldHex, updated);
+  if (globalColorsNew !== globalColors) await DB.putSetting('risoColors', globalColorsNew);
+
+  // Project palette: rides along in downloaded/uploaded project zips.
+  let projectColorsChanged = false;
+  if (State.project) {
+    const projectColorsNew = replaceInkInPalette(State.project.colors || [], oldHex, updated);
+    if (projectColorsNew !== (State.project.colors || [])) {
+      State.project.colors = projectColorsNew;
+      projectColorsChanged = true;
+    }
+  }
+
+  // Rebuild the effective palette (global minus project hexes + project
+  // colors) and apply, exactly like saveBucketInkToPalette.
+  const projectHexes = new Set((State.project?.colors || []).map(c => c.hex.toUpperCase()));
+  setRisoColors([
+    ...globalColorsNew.filter(c => !projectHexes.has(c.hex.toUpperCase())),
+    ...(State.project?.colors || []),
+  ]);
+  rebuildColorSepLut();
+
+  // Retint every layer printing with this ink, live and in stored
+  // records, so all instances follow the edit immediately.
+  const changedLayers = [];
+  for (const l of State.layers) {
+    if (applyInkChangeToRecord(l, oldHex, newHex, inks)) {
+      l._dirty = true;
+      changedLayers.push(l);
+    }
+  }
+  if (State.project?.id) {
+    const records = await DB.getByIndex('layers', 'by-project', State.project.id);
+    for (const rec of records) {
+      if (changedLayers.some(l => l.id === rec.id)) continue;
+      if (applyInkChangeToRecord(rec, oldHex, newHex, inks)) await DB.put('layers', rec);
+    }
+  }
+  for (const l of changedLayers) await DB.saveLayer(l);
+
+  if (State.project && projectColorsChanged) {
+    await DB.put('projects', { ...State.project, updatedAt: Date.now() });
+  }
+
+  UI.refreshColorSwatches();
+  UI.refreshProperties();
+  UI.refreshLayerList();
+  Renderer.schedule();
+
+  // Success: clear the name field (and any highlight) for the next mix.
+  if (nameInput) {
+    nameInput.value = '';
+    highlightBucketInkName(false);
+  }
+  return 'updated';
 }
 
 /* ─── SAVE COLOR ═══════════════════════════════════════════════════ */
@@ -265,13 +402,20 @@ export async function saveBucketInkToPalette() {
 }
 
 /**
- * The Mix Ink dialog's primary button: save the mixed ink under its name
- * and close the dialog. Naming is mandatory, so a blocked save (missing
- * name) keeps the dialog open; a duplicate mix closes it unchanged.
+ * The Mix Ink dialog's primary button: in mix mode, save the mixed ink
+ * under its name as a new palette entry; in edit mode (opened by
+ * double-clicking a mixed ink), update that entry and every layer
+ * printing it. Naming is mandatory, so a blocked save (missing name)
+ * keeps the dialog open; a duplicate mix closes it unchanged.
  */
 export async function saveInkMix() {
-  const result = await saveBucketInkToPalette();
-  if (result !== 'missing-name') hideBucketMixDialog();
+  const result = editingInkHex
+    ? await updateBucketInkInPalette()
+    : await saveBucketInkToPalette();
+  if (result === 'missing-name' || result === 'empty') return;
+  editingInkHex = null;
+  setMixDialogTitle('Mix Ink');
+  hideBucketMixDialog();
 }
 
 /* ─── FLOOD FILL ─────────────────────────────────────────────────── */
@@ -718,6 +862,8 @@ export const BucketTool = {
   pickInk: pickInkAtPage,
   fitInksToColor,
   sampleColorAtPage,
+  isEditingPaletteInk,
+  editInk: editMixedPaletteInk,
 };
 
 // Paint the toolbar swatch with the initial ink on load.

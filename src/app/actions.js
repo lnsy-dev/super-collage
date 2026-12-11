@@ -12,6 +12,7 @@ import { showProjectDialog, showExportDialog, showCompositeExportDialog } from '
 import { ProjectIO } from './project-io.js';
 import { showScreentoneDialog } from './screentone-manager.js';
 import { CANVAS_W, CANVAS_H, setCanvasSize, RISO_COLORS, DEFAULT_RISO_COLORS, setRisoColors } from './constants.js';
+import { preserveInkRecipes } from './ink-edit.js';
 import { rebuildColorSepLut } from './color-lut.js';
 import { DB } from './db.js';
 import { PageManager } from './page-manager.js';
@@ -227,6 +228,11 @@ export async function applyColorManagerChanges() {
     if (orig && orig !== hex) hexMap.set(orig, hex);
   }
 
+  // Mixed-ink recipes survive an Edit Colors apply when the entry's hex
+  // is unchanged (the manager edits name/hex only); a re-tinted mixed
+  // ink becomes a plain color, as its recipe no longer matches.
+  const colorsWithRecipes = preserveInkRecipes(newColors, _colorManagerOriginal);
+
   const printableCount = newColors.filter(c => c.hex !== '#FFFFFF').length;
   if (printableCount === 0) {
     alert('At least one printable color is required.');
@@ -239,13 +245,13 @@ export async function applyColorManagerChanges() {
   // The whole edited palette is scoped to the current project (or the global
   // fallback when no project is open). No per-project/global split anymore.
   if (State.project) {
-    State.project.colors = newColors;
+    State.project.colors = colorsWithRecipes;
     await DB.put('projects', { ...State.project, updatedAt: Date.now() });
   } else {
-    await DB.putSetting('risoColors', newColors);
+    await DB.putSetting('risoColors', colorsWithRecipes);
   }
 
-  setRisoColors(newColors);
+  setRisoColors(colorsWithRecipes);
   rebuildColorSepLut();
   await updateLayerColorsForPaletteChange(hexMap);
 
