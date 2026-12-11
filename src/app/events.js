@@ -18,7 +18,7 @@ import { computeViewUnits } from './spread-manager.js';
 import { DB } from './db.js';
 import { ProjectIO } from './project-io.js';
 import { wireSidebars } from './sidebars.js';
-import { getLinkedLayers, getPaintGroup, getScaleGroup } from './layer-link-utils.js';
+import { getPaintGroup, getScaleGroup } from './layer-link-utils.js';
 import { TextEditor } from './text-editor.js';
 import { TypeSetRenderer } from 'type-set';
 import { defaultSepAngles, defaultPosterizeConfig, defaultCmykishConfig, rebuildLayerSepPlates } from './separation-methods.js';
@@ -1172,6 +1172,20 @@ export function wireControls() {
       pushUndo(snapshotLayer(l));
       const prev = l[field];
       l[field] = parseFloat(e.target.value) || 0;
+      // Numeric rotation: linked layers rotate with the primary by the
+      // same delta — drag-rotation already carries them (extraSnaps),
+      // and a difference-mask's mask + color copy must not be left
+      // behind when the angle is typed in instead of dragged.
+      if (field === 'rotation') {
+        const rotDelta = l[field] - prev;
+        if (rotDelta) {
+          for (const el of getScaleGroup(l)) {
+            pushUndo(snapshotLayer(el));
+            el.rotation += rotDelta;
+            DB.saveLayer(el);
+          }
+        }
+      }
       const isSizeField = field === 'width' || field === 'height';
       if (l.isText && isSizeField) {
         l.setNaturalSize(l.width, l.height);
@@ -2474,9 +2488,13 @@ export function wireControls() {
     if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
     if (State.tool !== 'select') return;
     const ids = new Set(State.selectedIds.length ? State.selectedIds : (State.selectedId ? [State.selectedId] : []));
-    for (const id of ids) {
+    // Nudge each selected layer's whole transform group — not just its
+    // direct links — so a difference-mask's color copy (linked to the
+    // mask, which is linked to the base) stays glued to the pair, and
+    // image-mask layers follow their base.
+    for (const id of [...ids]) {
       const layer = State.layers.find(l => l.id === id);
-      if (layer) getLinkedLayers(layer).forEach(l => ids.add(l.id));
+      if (layer) getScaleGroup(layer).forEach(l => ids.add(l.id));
     }
     if (!ids.size) return;
     e.preventDefault();

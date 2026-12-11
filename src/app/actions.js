@@ -6,6 +6,7 @@ import { State, selectedLayer } from './state.js';
 import { UI } from './ui.js';
 import { Renderer } from './renderer.js';
 import { LayerManager } from './layer-manager.js';
+import { Layer } from './layer.js';
 import { MaskEngine } from './mask-engine.js';
 import { undo, redo, pushUndo, snapshotLayer, pushUndoWithMask, pushUndoState } from './undo.js';
 import { showProjectDialog, showExportDialog, showCompositeExportDialog } from './project-manager.js';
@@ -18,7 +19,7 @@ import { DB } from './db.js';
 import { PageManager } from './page-manager.js';
 import { projectGridUnit, pxToGridUnit, gridUnitToPx, formatGridUnitValue, unitLabel } from './grid-units.js';
 import { computeViewUnits, findUnitForPage } from './spread-manager.js';
-import { getPaintGroup, linkLayers, unlinkLayers, allSelectedAreLinked, areDifferenceMaskPair } from './layer-link-utils.js';
+import { getPaintGroup, getScaleGroup, linkLayers, unlinkLayers, allSelectedAreLinked, areDifferenceMaskPair } from './layer-link-utils.js';
 import { generateOutline } from './outline.js';
 import { isTwoToneShape } from './shape-utils.js';
 
@@ -388,27 +389,40 @@ export async function handleAction(action, value = null) {
     case 'layer-up':   if (layer) LayerManager.move(layer.id, 1);  break;
     case 'layer-down': if (layer) LayerManager.move(layer.id, -1); break;
     case 'flip-h':
-      // Flip in screen space: mirror across the vertical axis through the
-      // layer's center as seen on screen, regardless of rotation. Since the
-      // renderer composes rotate-then-flip, we negate rotation so the mirror
-      // axis stays upright for a rotated layer.
-      if (layer) {
-        pushUndo(snapshotLayer(layer));
-        layer.rotation = -layer.rotation;
-        layer.flipH = !layer.flipH;
-        layer._dirty = true; DB.saveLayer(layer); UI.refreshProperties(); Renderer.schedule();
+    case 'flip-v': {
+      // Reflect in screen space: mirror across the vertical/horizontal
+      // axis through the layer's center as seen on screen. Since the
+      // renderer composes rotate-then-flip, we negate rotation so the
+      // mirror axis stays upright for a rotated layer. Linked layers
+      // reflect with the primary — the same op on every member of the
+      // scale group, plus each member's center mirrored across the
+      // primary's axis — so a difference-mask's mask and color copy
+      // stay glued to their base.
+      const primary = layer;
+      if (!primary) break;
+      const group = [primary, ...getScaleGroup(primary)];
+      for (const l of group) pushUndo(snapshotLayer(l));
+      const axisX = primary.x + primary.width / 2;
+      const axisY = primary.y + primary.height / 2;
+      const horizontal = action === 'flip-h';
+      for (const l of group) {
+        const cx = l.x + l.width / 2;
+        const cy = l.y + l.height / 2;
+        l.rotation = -l.rotation;
+        if (horizontal) {
+          l.flipH = !l.flipH;
+          l.x = 2 * axisX - cx - l.width / 2;
+        } else {
+          l.flipV = !l.flipV;
+          l.y = 2 * axisY - cy - l.height / 2;
+        }
+        l._dirty = true;
+        DB.saveLayer(l);
       }
+      UI.refreshProperties();
+      Renderer.schedule();
       break;
-    case 'flip-v':
-      // Flip in screen space: mirror across the horizontal axis through the
-      // layer's center as seen on screen, regardless of rotation.
-      if (layer) {
-        pushUndo(snapshotLayer(layer));
-        layer.rotation = -layer.rotation;
-        layer.flipV = !layer.flipV;
-        layer._dirty = true; DB.saveLayer(layer); UI.refreshProperties(); Renderer.schedule();
-      }
-      break;
+    }
     case 'reset-transform':
       if (layer) {
         pushUndo(snapshotLayer(layer));
@@ -526,10 +540,16 @@ export async function handleAction(action, value = null) {
       // Don't recreate a difference mask if these layers are already paired.
       if (areDifferenceMaskPair(baseLayer, maskLayerObj)) break;
 
-      // Difference-mask model: the original image layer REMAINS as its own
-      // layer and the only thing this creates is the mask relationship —
-      // no duplicated "(diff)" copy. The base and its mask layer are linked
-      // so they move and scale as one unit until the user unlinks them.
+      // Difference-mask model: the original image layer REMAINS as its
+      // own layer, and the mask relationship plus a linked COLOR COPY
+      // are created — the mask layer (which masks the base) and a
+      // visible color copy that shows the mask's color in-session
+      // (mask layers themselves are never rendered). The copy is
+      // linked to the mask, and the base is linked to the mask, so the
+      // linked-layer machinery moves, rotates, scales and reflects all
+      // three as one unit until the user unlinks them — the mask and
+      // its color stay in the same place and scale over the masked
+      // layer.
       if (!baseLayer.imageMaskIds) baseLayer.imageMaskIds = [];
       baseLayer.imageMaskIds.push(maskLayerObj.id);
       maskLayerObj.isMaskFor = baseLayer.id;
@@ -544,8 +564,48 @@ export async function handleAction(action, value = null) {
       }
       State.layers.splice(insertPos, 0, maskLayerObj);
 
+      // The color copy: a visible twin of the mask layer, linked to it,
+      // inserted right after the mask group so it renders over the base.
+      const colorCopy = new Layer({
+        ...maskLayerObj.toRecord(),
+        id: undefined,
+        name: maskLayerObj.name + ' (diff)',
+        // The copy is a plain visible layer — no mask relationship of
+        // its own, and a fresh link list (toRecord() already clones the
+        // source arrays, but these two must start empty regardless).
+        imageMaskIds: [],
+        isMaskFor: null,
+        linkedIds: [],
+      });
+      // Deep-clone the live canvases so in-session edits on either twin
+      // (brushing, reprocessing) never write through to the other.
+      for (const canvasKey of ['_originalCanvas', '_processedCanvas', '_maskCanvas']) {
+        const src = maskLayerObj[canvasKey];
+        if (src) {
+          const clone = new OffscreenCanvas(src.width, src.height);
+          clone.getContext('2d').drawImage(src, 0, 0);
+          colorCopy[canvasKey] = clone;
+        }
+      }
+      colorCopy._dirty = false;
+      State.layers.splice(insertPos + 1, 0, colorCopy);
+      linkLayers(colorCopy, maskLayerObj);
+
       await DB.saveLayer(baseLayer);
       await DB.saveLayer(maskLayerObj);
+      // Persist the color copy: its record plus the mask layer's stored
+      // image and mask blobs (identical pixels, no re-encode needed).
+      await DB.saveLayer(colorCopy);
+      const copyImgRec = await DB.get('imageBlobs', maskLayerObj.id);
+      if (copyImgRec) {
+        await DB.put('imageBlobs', { layerId: colorCopy.id, blob: copyImgRec.blob });
+      }
+      const copyMaskRec = await DB.get('maskBlobs', maskLayerObj.id);
+      if (copyMaskRec) {
+        await DB.put('maskBlobs', { layerId: colorCopy.id, blob: copyMaskRec.blob });
+      } else {
+        await DB.saveMask(colorCopy);
+      }
       await PageManager.saveActivePage();
 
       // Select the mask layer so the user can paint it right away

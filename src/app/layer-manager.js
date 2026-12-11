@@ -19,6 +19,7 @@ import { pushUndoState, pushUndoWithMask } from './undo.js';
 import { PageManager } from './page-manager.js';
 import { computeViewUnits } from './spread-manager.js';
 import { ProjectIO } from './project-io.js';
+import { differenceMaskDeletionIds } from './layer-link-utils.js';
 import { defaultSepAngles, rebuildLayerSepPlates, makeSepPlate, sepPlateToCanvas } from './separation-methods.js';
 import { processWorkerClient } from './process-worker-client.js';
 
@@ -588,7 +589,11 @@ export const LayerManager = {
   },
 
   async deleteMany(layerIds) {
-    const ids = [...new Set(layerIds)].filter(id => State.layers.some(l => l.id === id));
+    // Difference masks cascade: removing the mask (or a color copy)
+    // removes the whole mask + color overlay, so no ghost of the
+    // deleted mask's color survives and the masked base stays on its own.
+    const ids = differenceMaskDeletionIds(layerIds)
+      .filter(id => State.layers.some(l => l.id === id));
     if (!ids.length) return;
     pushUndoState();
     // Prefer a fallback near the topmost deleted layer in the stack.
@@ -1251,6 +1256,21 @@ export const LayerManager = {
 
     // Delete the now-baked image mask layers and clear the relationships.
     const maskIds = [...(baseLayer.imageMaskIds || [])];
+    // Difference-mask color copies die with their mask layer: they only
+    // exist to show the mask's color in-session and would linger as a
+    // ghost layer showing already-baked content.
+    for (const maskId of [...maskIds]) {
+      const maskLayer = State.layers.find(l => l.id === maskId);
+      for (const linkedId of (maskLayer?.linkedIds || [])) {
+        const copy = State.layers.find(l => l.id === linkedId);
+        if (
+          copy && !copy.isMaskFor && copy.id !== baseLayer.id &&
+          !(copy.imageMaskIds || []).length && !maskIds.includes(linkedId)
+        ) {
+          maskIds.push(linkedId);
+        }
+      }
+    }
     baseLayer.imageMaskIds = [];
     const deletedIds = new Set();
     for (const maskId of maskIds) {

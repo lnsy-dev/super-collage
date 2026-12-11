@@ -25,6 +25,7 @@ import { State } from './state.js';
 import {
   linkLayers, unlinkLayers, isLinkedTo,
   getPaintGroup, getScaleGroup, allSelectedAreLinked,
+  areDifferenceMaskPair, differenceMaskDeletionIds,
 } from './layer-link-utils.js';
 
 function resetState() {
@@ -93,6 +94,24 @@ function setupDiffMaskPair() {
   mask.isMaskFor = base.id;
   linkLayers(base, mask);
   return { base, mask };
+}
+
+/**
+ * The full difference-mask overlay: base + mask + the mask's linked
+ * color copy ('(diff)'), the three-layer group create-difference-mask
+ * builds. Chain: base↔mask↔color.
+ */
+function setupDiffMaskTrio() {
+  resetState();
+  const base = imageLayer('base');
+  const mask = imageLayer('cover');
+  const color = new Layer({ name: 'cover (diff)', width: 100, height: 100, naturalWidth: 100, naturalHeight: 100 });
+  State.layers = [base, mask, color];
+  base.imageMaskIds.push(mask.id);
+  mask.isMaskFor = base.id;
+  linkLayers(base, mask);
+  linkLayers(color, mask);
+  return { base, mask, color };
 }
 
 test('difference-mask pair scales as one unit in both directions', () => {
@@ -165,4 +184,119 @@ test('allSelectedAreLinked tracks pairwise links', () => {
   assert.equal(isLinkedTo(a, b), true);
   unlinkLayers(a, b);
   assert.equal(isLinkedTo(a, b), false);
+});
+
+/* ── Difference-mask overlay: base + mask + color copy ──────────── */
+
+test('difference-mask trio scales as one unit from any member', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  // The chain base↔mask↔color must reach every member from every
+  // member, so the mask and its color stay glued over the base.
+  assert.deepEqual(getScaleGroup(base), [mask, color]);
+  assert.deepEqual(getScaleGroup(mask), [base, color]);
+  assert.deepEqual(getScaleGroup(color), [mask, base]);
+});
+
+test('brushing the mask of a difference mask paints its color copy too', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  const paintGroup = getPaintGroup(mask);
+  assert.equal(paintGroup.includes(mask), true);
+  // The color copy paints with the mask so its visible color stays in
+  // sync with the mask's cut.
+  assert.equal(paintGroup.includes(color), true);
+  assert.equal(paintGroup.includes(base), false);
+});
+
+test('brushing the color copy paints the mask too, never the base', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  const paintGroup = getPaintGroup(color);
+  assert.equal(paintGroup.includes(color), true);
+  assert.equal(paintGroup.includes(mask), true);
+  assert.equal(paintGroup.includes(base), false);
+});
+
+test('brushing the masked base paints only the base', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  assert.deepEqual(getPaintGroup(base), [base]);
+});
+
+test('difference-mask pair detection covers all three member pairs', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  assert.equal(areDifferenceMaskPair(base, mask), true);
+  assert.equal(areDifferenceMaskPair(mask, color), true);
+  assert.equal(areDifferenceMaskPair(base, color), true);
+});
+
+/* ── Difference-mask deletion cascade ───────────────────────────── */
+
+test('deleting the mask deletes its color copies, keeps the base', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  const ids = differenceMaskDeletionIds([mask.id]);
+  assert.equal(ids.includes(mask.id), true);
+  assert.equal(ids.includes(color.id), true);
+  assert.equal(ids.includes(base.id), false);
+});
+
+test('deleting a color copy deletes its mask too, keeps the base', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  const ids = differenceMaskDeletionIds([color.id]);
+  assert.equal(ids.includes(color.id), true);
+  assert.equal(ids.includes(mask.id), true);
+  assert.equal(ids.includes(base.id), false);
+});
+
+test('deleting the masked base deletes neither mask nor color copy', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  assert.deepEqual(differenceMaskDeletionIds([base.id]), [base.id]);
+});
+
+test('deleting one color copy deletes every sibling copy through the mask', () => {
+  const { base, mask, color } = setupDiffMaskTrio();
+  const color2 = new Layer({ name: 'cover (diff) 2', width: 100, height: 100 });
+  State.layers.push(color2);
+  linkLayers(color2, mask);
+  const ids = differenceMaskDeletionIds([color.id]);
+  assert.equal(ids.includes(color2.id), true);
+  assert.equal(ids.includes(mask.id), true);
+  assert.equal(ids.includes(base.id), false);
+});
+
+test('plain user links never cascade deletions', () => {
+  resetState();
+  const a = imageLayer('a');
+  const b = imageLayer('b');
+  State.layers = [a, b];
+  linkLayers(a, b);
+  assert.deepEqual(differenceMaskDeletionIds([a.id]), [a.id]);
+});
+
+test('a plain image mask without color copies deletes alone', () => {
+  resetState();
+  const base = imageLayer('base');
+  const mask = imageLayer('mask');
+  State.layers = [base, mask];
+  base.imageMaskIds.push(mask.id);
+  mask.isMaskFor = base.id;
+  // create-image-mask does not link the pair — no cascade either way.
+  assert.deepEqual(differenceMaskDeletionIds([mask.id]), [mask.id]);
+  assert.deepEqual(differenceMaskDeletionIds([base.id]), [base.id]);
+});
+
+test('a masked base linked to an unrelated mask is not treated as a color copy', () => {
+  resetState();
+  const base = imageLayer('base');
+  const mask = imageLayer('mask');
+  const otherMask = imageLayer('other mask');
+  const otherBase = imageLayer('other base');
+  State.layers = [base, mask, otherMask, otherBase];
+  base.imageMaskIds.push(mask.id);
+  mask.isMaskFor = base.id;
+  otherBase.imageMaskIds.push(otherMask.id);
+  otherMask.isMaskFor = otherBase.id;
+  // User-linked: the masked base is also linked to another base's mask.
+  // Deleting the base must not cascade into that other mask…
+  linkLayers(base, otherMask);
+  assert.deepEqual(differenceMaskDeletionIds([base.id]), [base.id]);
+  // …and deleting that other mask must not cascade into the base.
+  assert.deepEqual(differenceMaskDeletionIds([otherMask.id]), [otherMask.id]);
 });
