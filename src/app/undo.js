@@ -39,7 +39,7 @@ async function copyMaskImageData(maskCanvas) {
     .getImageData(0, 0, maskCanvas.width, maskCanvas.height);
 }
 
-export function pushUndoWithMask(layer) {
+export function snapshotWithMask(layer) {
   const snap = snapshotLayer(layer);
   // An SVG layer's vector source is not part of its record (it lives in the
   // imageBlobs blob, which flatten overwrites with the rasterised artwork),
@@ -58,7 +58,26 @@ export function pushUndoWithMask(layer) {
         console.warn('mask undo copy failed:', err && err.message || err);
       });
   }
-  pushUndo(snap);
+  return snap;
+}
+
+export function pushUndoWithMask(layer) {
+  pushUndo(snapshotWithMask(layer));
+}
+
+/**
+ * Push several layers' snapshots as ONE undo entry: a tool that paints a
+ * whole group in one gesture (a mask stroke on a difference mask paints
+ * the mask layer AND its color copy) must undo as a single step, not
+ * one Ctrl+Z per member. A single layer is pushed plainly.
+ */
+export function pushUndoGroup(layers) {
+  const list = (layers || []).filter(Boolean);
+  if (!list.length) return;
+  if (list.length === 1) { pushUndoWithMask(list[0]); return; }
+  State.undoStack.push({ _type: 'group', snaps: list.map(snapshotWithMask) });
+  if (State.undoStack.length > 50) State.undoStack.shift();
+  State.redoStack = [];
 }
 
 /** Attach the layer's source bitmap to a snapshot as raw ImageData. */
@@ -230,6 +249,23 @@ export function undo() {
     return;
   }
 
+  if (snap._type === 'group') {
+    // Multi-layer gesture: snapshot every affected layer's CURRENT state
+    // (masks included) as the redo twin, then restore all snapshots.
+    State.redoStack.push({
+      _type: 'group',
+      snaps: snap.snaps.map(s => {
+        const l = State.layers.find(x => x.id === s.id);
+        return l ? snapshotWithMask(l) : s;
+      }),
+    });
+    for (const s of snap.snaps) {
+      const layer = State.layers.find(l => l.id === s.id);
+      if (layer) applySnapshot(layer, s);
+    }
+    return;
+  }
+
   const layer = State.layers.find(l => l.id === snap.id);
   if (!layer) return;
   // Raster-carrying snapshots (Color Layer fills) must keep their pixels in
@@ -253,6 +289,23 @@ export function redo() {
       selectedIds: [...State.selectedIds],
     });
     applyStateSnapshot(snap);
+    return;
+  }
+
+  if (snap._type === 'group') {
+    // Mirror of undo(): snapshot every affected layer's current state as
+    // the undo twin, then re-apply all group snapshots.
+    State.undoStack.push({
+      _type: 'group',
+      snaps: snap.snaps.map(s => {
+        const l = State.layers.find(x => x.id === s.id);
+        return l ? snapshotWithMask(l) : s;
+      }),
+    });
+    for (const s of snap.snaps) {
+      const layer = State.layers.find(l => l.id === s.id);
+      if (layer) applySnapshot(layer, s);
+    }
     return;
   }
 

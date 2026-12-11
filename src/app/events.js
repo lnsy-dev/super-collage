@@ -9,7 +9,7 @@ import { MaskEngine } from './mask-engine.js';
 import { drawShapePath, rerenderShapeLayer } from './shape-utils.js';
 import { LayerManager } from './layer-manager.js';
 import { ImageProcessor } from './image-processor.js';
-import { undo, redo, pushUndo, snapshotLayer, pushUndoWithMask } from './undo.js';
+import { undo, redo, pushUndo, snapshotLayer, pushUndoGroup } from './undo.js';
 import { handleAction, applyMargins, applyGrid, updateViewMenuLabels, applyColorManagerChanges, hideColorManagerDialog, addColorManagerRow, showColorManagerDialog, resetColorManagerToDefaults } from './actions.js';
 import { CANVAS_W, CANVAS_H, CANVAS_PAD, RISO_COLORS, PAGE_SIZE_DIMS, formatPageSizeLabel } from './constants.js';
 import { showProjectDialog, hideProjectDialog, showCreateDialog, hideCreateDialog, _selProjectId, openProject, loadProjectList, updateExportLayoutInfo, updateCompositeLayoutInfo } from './project-manager.js';
@@ -18,7 +18,7 @@ import { computeViewUnits } from './spread-manager.js';
 import { DB } from './db.js';
 import { ProjectIO } from './project-io.js';
 import { wireSidebars } from './sidebars.js';
-import { getLinkedLayers, getPaintGroup, getScaleGroup } from './layer-link-utils.js';
+import { getPaintGroup, getScaleGroup } from './layer-link-utils.js';
 import { TextEditor } from './text-editor.js';
 import { TypeSetRenderer } from 'type-set';
 import { defaultSepAngles, defaultPosterizeConfig, defaultCmykishConfig, rebuildLayerSepPlates } from './separation-methods.js';
@@ -471,7 +471,7 @@ async function onPointerDown(e) {
     // anchor is the stroke's start point (cleared again in onPointerUp).
     State.maskShiftAnchor = e.shiftKey ? { x, y } : null;
     const group = getPaintGroup(layer);
-    for (const l of group) pushUndoWithMask(l);
+    pushUndoGroup(group);
     for (const l of group) {
       const local = Transform.toLocal(x, y, l, State.zoom);
       const lx = local.x * (l.naturalWidth / l.width);
@@ -1172,6 +1172,20 @@ export function wireControls() {
       pushUndo(snapshotLayer(l));
       const prev = l[field];
       l[field] = parseFloat(e.target.value) || 0;
+      // Numeric rotation: linked layers rotate with the primary by the
+      // same delta — drag-rotation already carries them (extraSnaps),
+      // and a difference-mask's mask + color copy must not be left
+      // behind when the angle is typed in instead of dragged.
+      if (field === 'rotation') {
+        const rotDelta = l[field] - prev;
+        if (rotDelta) {
+          for (const el of getScaleGroup(l)) {
+            pushUndo(snapshotLayer(el));
+            el.rotation += rotDelta;
+            DB.saveLayer(el);
+          }
+        }
+      }
       const isSizeField = field === 'width' || field === 'height';
       if (l.isText && isSizeField) {
         l.setNaturalSize(l.width, l.height);
@@ -2474,9 +2488,13 @@ export function wireControls() {
     if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
     if (State.tool !== 'select') return;
     const ids = new Set(State.selectedIds.length ? State.selectedIds : (State.selectedId ? [State.selectedId] : []));
-    for (const id of ids) {
+    // Nudge each selected layer's whole transform group — not just its
+    // direct links — so a difference-mask's color copy (linked to the
+    // mask, which is linked to the base) stays glued to the pair, and
+    // image-mask layers follow their base.
+    for (const id of [...ids]) {
       const layer = State.layers.find(l => l.id === id);
-      if (layer) getLinkedLayers(layer).forEach(l => ids.add(l.id));
+      if (layer) getScaleGroup(layer).forEach(l => ids.add(l.id));
     }
     if (!ids.size) return;
     e.preventDefault();

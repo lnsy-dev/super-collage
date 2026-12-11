@@ -158,25 +158,31 @@ test.describe('Masking', () => {
       const layers = State.layers;
       const mask = layers.find(l => l.isMaskFor);
       const base = layers.find(l => (l.imageMaskIds || []).includes(mask?.id));
+      const color = layers.find(l => l.name.includes('(diff)'));
       return {
         layerCount: layers.length,
         baseId: base?.id,
         maskId: mask?.id,
+        colorId: color?.id,
         linked: !!base && !!mask && (base.linkedIds || []).includes(mask.id) && (mask.linkedIds || []).includes(base.id),
+        colorLinkedToMask: !!mask && !!color &&
+          (mask.linkedIds || []).includes(color.id) && (color.linkedIds || []).includes(mask.id),
         diffLayerCount: layers.filter(l => l.name.includes('(diff)')).length,
       };
     });
 
-    // The original image remains; the only thing created is the mask
-    // layer — no "(diff)" duplicate. The two layers are linked.
-    expect(diffState.layerCount).toBe(2);
+    // The original image remains; the mask layer plus its linked color
+    // copy are created. The chain base↔mask↔color transforms as one.
+    expect(diffState.layerCount).toBe(3);
     expect(diffState.baseId).toBeTruthy();
     expect(diffState.maskId).toBeTruthy();
+    expect(diffState.colorId).toBeTruthy();
     expect(diffState.linked).toBe(true);
-    expect(diffState.diffLayerCount).toBe(0);
+    expect(diffState.colorLinkedToMask).toBe(true);
+    expect(diffState.diffLayerCount).toBe(1);
 
     // Select the mask layer so we can release it
-    await expect(page.locator('.layer-row')).toHaveCount(2);
+    await expect(page.locator('.layer-row')).toHaveCount(3);
     await page.locator('.layer-row--mask').click();
     await expect(page.locator('#btn-release-image-mask')).toBeVisible();
 
@@ -289,6 +295,7 @@ test.describe('Masking', () => {
     await expect(page.locator('.layer-row.selected')).toHaveCount(2);
     await expect(page.locator('#btn-create-difference-mask')).toBeVisible();
     await page.click('#btn-create-difference-mask');
+    await expect(page.locator('#layer-list .layer-row')).toHaveCount(3);
 
     // The base and its mask layer should be linked together
     const linkState = await page.evaluate(() => {
@@ -306,8 +313,8 @@ test.describe('Masking', () => {
     expect(linkState.baseLinkedToMask).toBe(true);
     expect(linkState.maskLinkedToBase).toBe(true);
 
-    // Select the mask layer (top row after creation) and fill its mask
-    await page.locator('.layer-row').nth(0).click();
+    // Select the mask layer row and fill its mask
+    await page.locator('.layer-row--mask').click();
     await page.locator('#properties-content [data-action="fill-mask"]').click();
 
     // The mask layer's canvas is now transparent; the base's own painted
@@ -361,14 +368,21 @@ test.describe('Masking', () => {
     await page.locator('.layer-row').nth(0).click();
     await page.locator('.layer-row').nth(1).click({ modifiers: ['Shift'] });
     await page.click('#btn-create-difference-mask');
-    await expect(page.locator('#layer-list .layer-row')).toHaveCount(2);
+    await expect(page.locator('#layer-list .layer-row')).toHaveCount(3);
 
     // Select the base layer and the mask layer; Create Difference Mask should be hidden
-    await page.locator('.layer-row').nth(1).click();
+    await page.locator('.layer-row--mask').click();
     await page.locator('.layer-row').nth(0).click({ modifiers: ['Shift'] });
     await expect(page.locator('#btn-create-difference-mask')).toBeHidden();
 
-    // Layer count should remain 2 (no new layers created)
-    await expect(page.locator('#layer-list .layer-row')).toHaveCount(2);
+    // Layer count should remain 3 (no new layers created)
+    await expect(page.locator('#layer-list .layer-row')).toHaveCount(3);
+
+    // Select the base layer and the color copy; also hidden — they are
+    // already a difference-mask pair through the mask layer.
+    await page.locator('.layer-row').nth(2).click();
+    await page.locator('.layer-row').nth(0).click({ modifiers: ['Shift'] });
+    await expect(page.locator('#btn-create-difference-mask')).toBeHidden();
+    await expect(page.locator('#layer-list .layer-row')).toHaveCount(3);
   });
 });

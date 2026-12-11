@@ -261,6 +261,24 @@ function samePixel(a, b, tol = 5) {
     Math.abs(a.b - b.b) <= tol && Math.abs(a.a - b.a) <= tol;
 }
 
+/**
+ * Scroll the pair to the viewport center. The display canvas only paints
+ * the visible viewport region, so a pixel sample of the pair is only
+ * meaningful once it is actually on screen.
+ */
+async function scrollPairIntoView(page, layerId) {
+  await page.evaluate(lid => {
+    const l = window.State.layers.find(x => x.id === lid);
+    const scroll = document.getElementById('canvas-scroll');
+    const z = window.State.zoom;
+    scroll.scrollLeft = Math.max(0, (l.x + l.width / 2) * z - scroll.clientWidth / 2);
+    scroll.scrollTop = Math.max(0, (l.y + l.height / 2) * z - scroll.clientHeight / 2);
+    scroll.dispatchEvent(new Event('scroll', { bubbles: true }));
+  }, layerId);
+  await page.waitForFunction(() => !window.State.renderPending, null, { timeout: 15000 });
+  await page.waitForTimeout(150);
+}
+
 test.describe('Difference-mask pair + zoom scaling', () => {
   test('zoom in and out: the pair renders at the correct zoomed scale', async ({ page }) => {
     const { baseId, maskId } = await setupDiffPair(page, 'Diff Mask Zoom Scale');
@@ -270,11 +288,15 @@ test.describe('Difference-mask pair + zoom scaling', () => {
     await page.waitForFunction(() => window.State.layers.every(l => !l._dirty) && !window.State.renderPending,
       null, { timeout: 15000 });
 
+    // Bring the pair on screen, then take the zoom-1 reference pixel.
+    await scrollPairIntoView(page, baseId);
     const reference = { pixel: await screenPixelAt(page, baseId, 0.5, 0.5), zoom: await page.evaluate(() => window.State.zoom) };
     expect(reference.pixel.a, 'hole punches through the mask at zoom 1').toBeGreaterThan(0);
 
     for (const z of [2, 1.5, 0.75, 1]) {
       await setZoom(page, z);
+      // The pair must be on screen for its pixels to be painted at all.
+      await scrollPairIntoView(page, baseId);
 
       // The document canvas reflects the zoom and the renderer is consistent.
       const docSize = await page.evaluate(() => window.Renderer._docSize());

@@ -146,6 +146,53 @@ export function unlinkLayerFromAll(layer) {
   layer.linkedIds = [];
 }
 
+/**
+ * Difference-mask deletion cascade: deleting the mask layer of a
+ * difference mask (or any of its linked color copies) must remove the
+ * whole mask + color overlay — otherwise the surviving color copy keeps
+ * showing the deleted mask's color as a ghost layer, and a surviving
+ * mask keeps cutting the base invisibly. Only mask↔color links cascade:
+ *   - a mask layer cascades to its directly linked plain layers (its
+ *     color copies), never to the base it masks (that base may have
+ *     other masks and must stay);
+ *   - a plain layer cascades to a linked mask only when that mask does
+ *     NOT mask it (i.e. it is a color copy, not the masked base);
+ *   - plain layer↔layer user links never delete their partners.
+ * Returns every id to delete, requested ids included.
+ */
+export function differenceMaskDeletionIds(layerIds) {
+  const expanded = new Set(layerIds || []);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const l of State.layers) {
+      if (!expanded.has(l.id)) continue;
+      for (const linkedId of (l.linkedIds || [])) {
+        if (expanded.has(linkedId)) continue;
+        const linked = State.layers.find(x => x.id === linkedId);
+        if (!linked) continue;
+        if (l.isMaskFor) {
+          // Mask layer → its linked color copies (plain layers that are
+          // neither the base it masks nor bases of their own masks).
+          if (!linked.isMaskFor && linked.id !== l.isMaskFor && !(linked.imageMaskIds || []).length) {
+            expanded.add(linkedId);
+            grew = true;
+          }
+        } else if (!(l.imageMaskIds || []).length) {
+          // Plain layer → a linked mask that masks some OTHER layer: a
+          // color copy of that mask. If the mask masks THIS layer, this
+          // layer is the masked base and the mask must stay.
+          if (linked.isMaskFor && linked.isMaskFor !== l.id) {
+            expanded.add(linkedId);
+            grew = true;
+          }
+        }
+      }
+    }
+  }
+  return [...expanded];
+}
+
 // True when a and b are already paired in a difference-mask group:
 // one is the base, the other is either its mask layer or a diff layer
 // linked to that mask layer.
