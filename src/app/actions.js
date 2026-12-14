@@ -22,6 +22,7 @@ import { computeViewUnits, findUnitForPage } from './spread-manager.js';
 import { getPaintGroup, getScaleGroup, linkLayers, unlinkLayers, allSelectedAreLinked, areDifferenceMaskPair } from './layer-link-utils.js';
 import { generateOutline } from './outline.js';
 import { isTwoToneShape } from './shape-utils.js';
+import { selectedLayers, alignedPositions } from './layout-align.js';
 
 function updateViewMenuLabels() {
   document.getElementById('menu-toggle-margins').textContent = State.showMargins ? 'Hide Margins' : 'View Margins';
@@ -455,6 +456,31 @@ export async function handleAction(action, value = null) {
         pushUndo(snapshotLayer(l));
         l.x += dx;
         l.y += dy;
+        await DB.saveLayer(l);
+      }
+      UI.refreshProperties();
+      Renderer.schedule();
+      break;
+    }
+    case 'align-center-horizontal':
+    case 'align-center-vertical': {
+      // Align every selected layer's own center to the average of the
+      // selected layers' centers (horizontal → one x, vertical → one y).
+      // Locked layers are skipped, and a lone layer is a no-op because
+      // its center is already the average.
+      const targets = selectedLayers(State.layers, State.selectedIds, State.selectedId);
+      const axis = action === 'align-center-vertical' ? 'vertical' : 'horizontal';
+      const moves = alignedPositions(targets, axis);
+      if (moves.length === 0) break;
+      // Apply every position before the first await so the whole selection
+      // moves as one step (and an immediate read never sees a half-applied
+      // alignment); then persist each layer.
+      for (const { layer: l, x, y } of moves) {
+        pushUndo(snapshotLayer(l));
+        l.x = x;
+        l.y = y;
+      }
+      for (const { layer: l } of moves) {
         await DB.saveLayer(l);
       }
       UI.refreshProperties();
