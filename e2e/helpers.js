@@ -214,7 +214,7 @@ export async function selectTool(page, toolName) {
     toolName === 'mask-erase' ? 'Mask Erase' :
     toolName === 'paint-bucket' ? 'Color Layer' :
     toolName === 'eyedropper' ? 'Eyedropper' :
-    toolName === 'text-line' ? 'Type — Single Line' :
+    toolName === 'text-line' ? 'Type' :
     toolName === 'shape-rect' ? 'Rectangle' :
     toolName === 'shape-ellipse' ? 'Ellipse' :
     toolName === 'shape-poly' ? 'Polygon' :

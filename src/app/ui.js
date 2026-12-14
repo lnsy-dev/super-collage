@@ -856,7 +856,7 @@ export const UI = {
       'mask-draw': 'Mask Draw', 'mask-erase': 'Mask Erase',
       'paint-bucket': 'Color Layer — Fill Bucket',
       eyedropper: 'Eyedropper — Pick Ink',
-      'text-line': 'Type — Single Line',
+      'text-line': 'Type — Click or Drag',
       'shape-rect': 'Rectangle', 'shape-ellipse': 'Ellipse', 'shape-poly': 'Polygon',
       zoom: 'Zoom',
     };

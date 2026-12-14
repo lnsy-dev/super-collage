@@ -25,6 +25,7 @@ import { defaultSepAngles, defaultPosterizeConfig, defaultCmykishConfig, rebuild
 import { isSnapEnabled, snapPageValue, snapOverlayPoint, snapMoveCorrection } from './grid-snap.js';
 import { BucketTool, showBucketMixDialog, editMixedPaletteInk } from './color-layer.js';
 import { syncTextLayerName } from './layer.js';
+import { scaleTextMetrics, resolveTextDrag, isBoxText } from './text-layout.js';
 
 /* ─── MULTI-TOUCH POINTER TRACKING ─────────────────────────────────
    Tracks every active pointer on the canvas overlay so we can detect a
@@ -255,38 +256,12 @@ function applyResize(layer, snap, meta, pointerX, pointerY, zoom) {
   layer.height = newH;
 }
 
-/* ─── TEXT RESIZE SCALING ───────────────────────────────────────
-   Text layers are re-rasterized from their font metrics once a resize
-   commits, so the font has to scale along with the block — otherwise
-   the type snaps back to its old size inside the enlarged box (the
-   stretched preview during the drag then a jump on release).
-
-   The uniform font scale is sqrt(sx·sy): for the aspect-preserving
-   corner handles it is exactly the block's own scale, and for edge
-   handles it is the scale whose *area* matches the block's, which
-   leaves wrapped paragraph text exactly filling the resized box.
-
-   `base` is the snapshot the resize started from, so pointermove can
-   re-apply the scale every event without compounding it. */
-const MIN_TEXT_FONT_SIZE = 8; // matches the properties-panel size input
-
-function scaleTextMetrics(layer, base, sx, sy) {
-  if (!layer || !layer.isText) return;
-  if (!(sx > 0) || !(sy > 0)) return;
-  const k = Math.sqrt(sx * sy);
-  if (Math.abs(k - 1) < 1e-9) return;
-  const baseSize = base && Number.isFinite(base.textFontSize)
-    ? base.textFontSize : layer.textFontSize;
-  const baseSpacing = base && Number.isFinite(base.textLetterSpacing)
-    ? base.textLetterSpacing : layer.textLetterSpacing;
-  layer.textFontSize = Math.max(MIN_TEXT_FONT_SIZE, baseSize * k);
-  layer.textLetterSpacing = baseSpacing * k;
-  // The font changed: drop the base-render caches so the commit-time
-  // re-render actually re-shapes the type (box dimensions alone may not
-  // change enough to invalidate them).
-  layer._originalCanvas = null;
-  layer._exportOriginalCanvas = null;
-}
+/* ─── TEXT RESIZE ─────────────────────────────────────────────────
+   Text resize behavior lives in text-layout.js: line (point) type scales
+   its font with the block, box (paragraph) type keeps the font fixed and
+   only reflows at the new wrap width. The shared helper is re-applied
+   every pointermove from the drag-start snapshot so the scale never
+   compounds. */
 
 /**
  * Grow a just-resized text box so it never clips the (re)scaled type.
@@ -830,15 +805,19 @@ async function onPointerUp(e) {
     const { x, y } = getCanvasXY(e);
     const s = snapOverlayPoint(x, y, State.zoom, State.grid.size,
       isSnapEnabled(State.showGrid, State.grid));
-    const { startX } = State.textDrag;
+    const { startX, startY } = State.textDrag;
     State.textDrag = null;
     Renderer.drawOverlay();
-    // Click: place a single line of text at the click point.
-    let cx = Math.max(0, Math.min(Math.round(startX / State.zoom - CANVAS_PAD), CANVAS_W - 200));
-    let cy = Math.max(0, Math.min(Math.round(s.y / State.zoom - CANVAS_PAD), CANVAS_H - 100));
-    const cw = Math.min(CANVAS_W - cx, 1600);
-    const ch = 150;
-    const newLayer = await LayerManager.addText('', cx, cy, cw, ch, { textMode: 'line' });
+    // Click → a single-line editor at the click point.
+    // Drag  → a paragraph box wrapped at the dragged width; typing Enter
+    //         then inserts a line break instead of committing.
+    const plan = resolveTextDrag({
+      startX, startY, endX: s.x, endY: s.y,
+      zoom: State.zoom, pad: CANVAS_PAD,
+      canvasW: CANVAS_W, canvasH: CANVAS_H,
+    });
+    const newLayer = await LayerManager.addText('', plan.x, plan.y, plan.width, plan.height,
+      { textMode: plan.textMode });
     UI.setTool('select');
     await TextEditor.beginEdit(newLayer, { isNew: true });
     return;
@@ -1424,13 +1403,19 @@ export function wireControls() {
       if (isTyping) _textUndoPushed = true;
     }
     let parsed = parser(value);
-    if (field === 'text') parsed = String(parsed).replace(/[\r\n]+/g, ' ');
+    if (field === 'text') {
+      parsed = String(parsed);
+      // Point type is one line by definition; a paragraph box keeps the
+      // user's line breaks and reflows them at its wrap width.
+      if (!isBoxText(l)) parsed = parsed.replace(/[\r\n]+/g, ' ');
+      syncTextLayerName(l);
+    }
     l[field] = parsed;
-    if (field === 'text') syncTextLayerName(l);
     if (field === 'text' || field === 'textFontFamily' || field === 'textFontSize' ||
         field === 'textFontWeight' || field === 'textFontStyle' ||
         field === 'textLetterSpacing' || field === 'textLineHeight') {
-      autoSizeLineTextLayer(l);
+      if (isBoxText(l)) TextEditor.fitBoxHeight(l);
+      else autoSizeLineTextLayer(l);
     }
     l._originalCanvas = null;
     l._exportOriginalCanvas = null;
