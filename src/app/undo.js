@@ -159,6 +159,7 @@ export async function applySnapshot(layer, snap) {
     shapeStarRatio: snap.shapeStarRatio,
     shapePath: snap.shapePath ? JSON.parse(JSON.stringify(snap.shapePath)) : null,
     isText: snap.isText,
+    textMode: snap.textMode === 'box' ? 'box' : 'line',
     text: snap.text,
     textFontFamily: snap.textFontFamily,
     textFontSize: snap.textFontSize,

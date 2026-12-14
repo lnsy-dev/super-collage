@@ -53,7 +53,7 @@ export const LayerManager = {
     const layer = new Layer({
       name: textLayerName(defaultText),
       isText: true,
-      textMode: 'line',
+      textMode,
       text: defaultText,
       x, y, width: w, height: h,
       naturalWidth: w, naturalHeight: h,

@@ -111,7 +111,9 @@ export class Layer {
     // bucket clicks merge into the selected layer instead of spawning one.
     this.isColorFill = data.isColorFill || false;
     this.isText = data.isText || false;
-    this.textMode = this.isText ? 'line' : (data.textMode || 'line');
+    // 'line' = point type (one run, resize scales the glyphs);
+    // 'box'  = paragraph type (wraps at the box width, resize reflows).
+    this.textMode = data.textMode === 'box' ? 'box' : 'line';
     this.text = data.text || '';
     this.textFontFamily = data.textFontFamily || 'IBM Plex Serif';
     this.textFontSize = data.textFontSize ?? 96;

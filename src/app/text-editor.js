@@ -15,6 +15,7 @@ import { DB } from './db.js';
 import { UI } from './ui.js';
 import { pushUndo, snapshotLayer } from './undo.js';
 import { syncTextLayerName } from './layer.js';
+import { isBoxText, measureTextBoxHeight } from './text-layout.js';
 import { TypeSetRenderer } from 'type-set';
 
 const MIN_W_DOC = 40;   // minimum layer width, document px
@@ -60,6 +61,11 @@ export const TextEditor = {
     host.className = 'text-editor-host';
     const ta = document.createElement('textarea');
     ta.className = 'text-editor-input';
+    // Box text wraps inside the box; point text stays on one line.
+    if (isBoxText(layer)) {
+      host.classList.add('text-editor-box');
+      ta.classList.add('text-editor-box');
+    }
     ta.value = layer.text;
     ta.spellcheck = false;
     host.appendChild(ta);
@@ -71,6 +77,10 @@ export const TextEditor = {
     ta.addEventListener('input', () => this._onInput());
     ta.addEventListener('keydown', e => this._onKeyDown(e));
 
+    // Existing paragraph text may be taller than the box the user set (for
+    // example after a narrower resize in another session); never show it
+    // clipped while editing.
+    if (isBoxText(layer)) this.fitBoxHeight(layer);
     this._sync();
 
     // Anchor the editor's first-line baseline to the exact position the
@@ -111,6 +121,11 @@ export const TextEditor = {
     ta.style.lineHeight = String(layer.textLineHeight);
     ta.style.letterSpacing = (layer.textLetterSpacing * z) + 'px';
     ta.style.textAlign = layer.textAlign === 'justify' ? 'justify' : layer.textAlign;
+    // Box text must wrap exactly at the box edge so the live editor and the
+    // rasterized result break lines in the same places.
+    const box = isBoxText(layer);
+    ta.style.whiteSpace = box ? 'pre-wrap' : 'pre';
+    ta.style.overflowWrap = box ? 'break-word' : 'normal';
     if (this._textOffset) {
       ta.style.transform = `translate(${this._textOffset.dx}px, ${this._textOffset.dy}px)`;
     }
@@ -211,9 +226,39 @@ export const TextEditor = {
     UI.refreshLayerList();
   },
 
+  /** Grow a paragraph box's height (never shrink) to fit its wrapped text. */
+  fitBoxHeight(layer) {
+    if (!layer || !layer.isText || !isBoxText(layer)) return;
+    const c = this._measureCtx ??= document.createElement('canvas').getContext('2d');
+    c.font = `${layer.textFontStyle} ${layer.textFontWeight} ${layer.textFontSize}px "${layer.textFontFamily}"`;
+    const h = measureTextBoxHeight({
+      text: layer.text,
+      width: Math.max(1, layer.width),
+      fontSize: layer.textFontSize,
+      lineHeight: layer.textLineHeight,
+      letterSpacing: layer.textLetterSpacing,
+      measureText: s => c.measureText(s).width,
+      // Keep descenders on the last line inside the raster, matching the
+      // grow-to-fit measurement used after a resize (refitTextLayer).
+      descenderPad: layer.textFontSize * 0.35,
+    });
+    if (h > layer.height) {
+      layer.height = h;
+      layer.setNaturalSize(layer.width, layer.height);
+      layer._dirty = true;
+    }
+  },
+
   /** Grow line width/height to fit content while typing. */
   _autoSize(layer) {
     const ta = this._ta;
+    if (isBoxText(layer)) {
+      // Paragraph text keeps the width the user dragged/typed; only the
+      // height follows the reflowed content (grow-only, never clip).
+      this.fitBoxHeight(layer);
+      ta.style.height = (layer.height * State.zoom) + 'px';
+      return;
+    }
     // Single line text: grows horizontally. Enter commits.
     const wDoc = this.measureWidth(layer);
     layer.width = Math.max(MIN_W_DOC, Math.ceil(wDoc));
@@ -240,7 +285,15 @@ export const TextEditor = {
       this.commit();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    // Box text: Enter inserts a line break (the whole point of paragraph
+    // type). Ctrl/Cmd+Enter commits. Point text: Enter commits, Shift+Enter
+    // still inserts a hard break.
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      this.commit();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !isBoxText(layer)) {
       e.preventDefault();
       this.commit();
       return;
@@ -257,6 +310,7 @@ export const TextEditor = {
     if (!layer) return;
 
     if (this._ta) layer.text = this._ta.value;
+    if (isBoxText(layer)) this.fitBoxHeight(layer);
     syncTextLayerName(layer);
     this._teardown();
 
