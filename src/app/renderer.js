@@ -5,6 +5,7 @@
 import { State, selectedLayer } from './state.js';
 import { CANVAS_W, CANVAS_H, CANVAS_PAD, setCanvasPad } from './constants.js';
 import { verticalCenterGuideXs, horizontalCenterGuideYs } from './center-guides.js';
+import { selectionBounds } from './selection-bounds.js';
 import { ImageProcessor } from './image-processor.js';
 
 const displayCanvas   = document.getElementById('display-canvas');
@@ -923,11 +924,22 @@ export const Renderer = {
     if (!layer) return false;
     const z = State.zoom;
     const handles = this.getHandles(layer, z);
+    // The multi-selection outline must not be clipped either: its union
+    // box competes with the handles for overlay-canvas space.
+    const multi = this.selectedMultiBounds();
+    const pts = handles.map(h => ({ x: h.x, y: h.y }));
+    if (multi) {
+      const pad = CANVAS_PAD * z;
+      const x0 = multi.x * z + pad, y0 = multi.y * z + pad;
+      const x1 = (multi.x + multi.width) * z + pad;
+      const y1 = (multi.y + multi.height) * z + pad;
+      pts.push({ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x0, y: y1 }, { x: x1, y: y1 });
+    }
     const ow = this._overlaySize?.w ?? (overlayCanvas.width / (this._overlayScale || 1));
     const oh = this._overlaySize?.h ?? (overlayCanvas.height / (this._overlayScale || 1));
     const margin = 12; // handle half-size + stroke
     let need = CANVAS_PAD;
-    for (const h of handles) {
+    for (const h of pts) {
       if (h.x < margin) need = Math.max(need, CANVAS_PAD + (margin - h.x) / z);
       if (h.y < margin) need = Math.max(need, CANVAS_PAD + (margin - h.y) / z);
       if (h.x > ow - margin) need = Math.max(need, CANVAS_PAD + (h.x - (ow - margin)) / z);
@@ -1005,6 +1017,26 @@ export const Renderer = {
     oCtx.restore();
     oCtx.setLineDash([]);
 
+    // Multi-selection outline: one dashed box around the outermost pixel
+    // information of every selected layer. Each layer's transformed
+    // rectangle (rotation and flips applied) contributes its corners and
+    // the furthest point of each layer defines the outline (hidden
+    // layers contribute no pixels, so they are skipped).
+    const multi = this.selectedMultiBounds();
+    if (multi) {
+      const pad = CANVAS_PAD * z;
+      oCtx.save();
+      oCtx.strokeStyle = '#0055ff';
+      oCtx.lineWidth = 1;
+      oCtx.setLineDash([4, 3]);
+      oCtx.strokeRect(
+        multi.x * z + pad, multi.y * z + pad,
+        multi.width * z, multi.height * z,
+      );
+      oCtx.restore();
+      oCtx.setLineDash([]);
+    }
+
     // Rotation handle line
     const tmH = handles.find(h => h.id === 'tm');
     const rotH = handles.find(h => h.id === 'rotate');
@@ -1025,6 +1057,18 @@ export const Renderer = {
       oCtx.fillRect(h.x - 5, h.y - 5, 10, 10);
       oCtx.strokeRect(h.x - 5, h.y - 5, 10, 10);
     }
+  },
+
+  // Union bounding box (doc space) of all multi-selected layers, or null
+  // when fewer than two are selected. Hidden layers contribute no pixel
+  // information, so they are skipped.
+  selectedMultiBounds() {
+    if (State.selectedIds.length <= 1) return null;
+    const layers = State.selectedIds
+      .map(id => State.layers.find(l => l.id === id))
+      .filter(l => l && l.visible !== false);
+    if (layers.length <= 1) return null;
+    return selectionBounds(layers);
   },
 
   getHandles(layer, z) {
