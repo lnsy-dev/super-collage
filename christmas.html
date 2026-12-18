@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vector Ornament Studio — p5.js</title>
+
+<!-- p5.js core, then the SVG renderer (p5.js-svg 1.6.x is compatible with p5 1.11.x) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.11.3/p5.min.js"></script>
+<script src="https://unpkg.com/p5.js-svg@1.6.0"></script>
+
+<style>
+  /* ─── Theme: matches Super Collage (classic Mac OS chrome, monochrome ink on paper) ─── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { font-size: 10px; }
+
+  :root {
+    /* Palette — monochrome, same tokens as Super Collage */
+    --paper: #ffffff;
+    --ink: #111;
+    --accent: #111;
+    --accent-hover: #555;
+    --rule: rgba(0, 0, 0, 0.15);
+    --rule-strong: rgba(0, 0, 0, 0.38);
+    --hover-wash: #f1f1f1;
+    --dark-gray: #666;
+    --window-bg: #ffffff;
+    --title-h: 2.6rem;
+    --font: 'Atkinson Hyperlegible Mono', monospace;
+    --shadow-window: 0 1px 2px rgba(0, 0, 0, 0.08), 0 3px 10px rgba(0, 0, 0, 0.10);
+    --shadow-canvas: 0 2px 4px rgba(0, 0, 0, 0.18), 0 8px 24px rgba(0, 0, 0, 0.18);
+  }
+
+  body {
+    font-family: var(--font);
+    font-size: 1.15rem;
+    line-height: 1.45;
+    background-color: var(--paper);
+    color: var(--ink);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    cursor: default;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ─── MENU BAR ─────────────────────────────────────────────────── */
+  #menu-bar {
+    background: var(--paper);
+    border-bottom: 1px solid var(--rule-strong);
+    display: flex;
+    align-items: center;
+    padding: 4px 10px;
+    flex-shrink: 0;
+  }
+  #menu-bar .app-icon {
+    font-size: 1.25rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 4px 12px 4px 4px;
+    border-right: 1px solid var(--rule);
+    margin-right: 8px;
+  }
+  #menu-bar .app-name { font-size: 1.25rem; letter-spacing: 0.05em; color: var(--dark-gray); }
+
+  /* ─── WORKSPACE ────────────────────────────────────────────────── */
+  #workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 6px;
+    padding: 6px;
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  /* ─── WINDOW CHROME (from Super Collage) ───────────────────────── */
+  .mac-window {
+    border: 1px solid var(--rule-strong);
+    border-radius: 3px;
+    background: var(--window-bg);
+    box-shadow: var(--shadow-window);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .titlebar {
+    background: linear-gradient(to bottom, #fdfdfd, #f1f1f1);
+    height: var(--title-h);
+    min-height: var(--title-h);
+    display: flex;
+    align-items: center;
+    padding: 0 6px;
+    border-bottom: 1px solid var(--rule);
+    flex-shrink: 0;
+  }
+  .close-box {
+    width: 11px; height: 11px;
+    border-radius: 50%;
+    border: 1px solid var(--rule-strong);
+    background: var(--paper);
+    flex-shrink: 0;
+    margin-right: 7px;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .close-box:hover { background: var(--accent); border-color: var(--accent-hover); }
+  .title-text {
+    flex: 1;
+    text-align: center;
+    font-size: 1.25rem;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink);
+    padding: 2px 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .window-content { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+
+  /* ─── STAGE (canvas window) ────────────────────────────────────── */
+  #stage-window { flex: 1 1 480px; min-width: 0; }
+  #stage {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    padding: 14px;
+    background: #d9d9d9;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8'%3E%3Crect width='4' height='4' fill='%23cfcfcf'/%3E%3Crect x='4' y='4' width='4' height='4' fill='%23cfcfcf'/%3E%3C/svg%3E");
+  }
+  #stage .p5Canvas {
+    /* p5-svg wraps the <svg> in a div with fixed inline width/height styles.
+       display:contents removes that box from layout so the svg itself
+       becomes the flex item that gets sized and centered. */
+    display: contents !important;
+  }
+  #stage svg {
+    margin: auto;
+    max-width: 100%;   /* never wider than the window */
+    max-height: 100%;  /* never taller than the window */
+    width: auto;
+    height: auto;
+    box-shadow: var(--shadow-canvas);
+    cursor: pointer;
+  }
+
+  /* ─── CONTROL PANEL ────────────────────────────────────────────── */
+  #panel { width: 300px; min-width: 300px; flex-shrink: 0; }
+  #panel .controls { gap: 10px; padding: 10px; overflow-y: auto; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 1.15rem; letter-spacing: 0.05em; color: var(--dark-gray); }
+  .field .value { color: var(--ink); }
+
+  .mac-input, select {
+    font-family: var(--font);
+    font-size: 1.25rem;
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    padding: 4px 6px;
+    background: var(--paper);
+    color: var(--ink);
+    outline: none;
+    width: 100%;
+  }
+  .mac-input:focus, select:focus {
+    outline: none;
+    border-color: var(--ink);
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.12);
+  }
+  input[type="range"] { accent-color: var(--ink); width: 100%; }
+  input[type="checkbox"] { accent-color: var(--ink); width: 15px; height: 15px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 1.15rem; cursor: pointer; }
+  #seed-row { display: flex; gap: 6px; }
+  #seed { flex: 1; font-family: var(--font); }
+
+  /* ─── BUTTONS (from Super Collage) ─────────────────────────────── */
+  .mac-btn {
+    font-family: var(--font);
+    font-size: 1.15rem;
+    font-weight: 400;
+    letter-spacing: 0.05em;
+    padding: 5px 9px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 3px;
+    background: var(--window-bg);
+    color: var(--ink);
+    cursor: pointer;
+    line-height: 1.4;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .mac-btn:hover { background: var(--hover-wash); border-color: var(--ink); }
+  #btn-new, #btn-download { width: 100%; }
+  #btn-download.mac-btn.primary,
+  .mac-btn.primary {
+    background: var(--accent);
+    color: var(--paper);
+    border-color: var(--accent-hover);
+  }
+  .mac-btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+  footer {
+    padding: 6px 12px 12px;
+    color: var(--dark-gray);
+    font-size: 1.15rem;
+    flex-shrink: 0;
+  }
+  kbd {
+    background: var(--paper);
+    border: 1px solid var(--rule-strong);
+    border-radius: 2px;
+    padding: 0 4px;
+    font-size: 1.05rem;
+  }
+
+  @media (max-width: 860px) {
+    #workspace { flex-wrap: wrap; overflow: auto; }
+    #stage-window { height: 75vh; }
+    #panel { width: 100%; min-width: 0; flex: 1 1 100%; }
+    #panel .controls { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
+    #panel .field { flex: 1 1 130px; }
+    #btn-new, #btn-download { width: auto; flex: 1 1 130px; }
+    .check { flex: 1 1 200px; }
+  }
+</style>
+<!-- ─── Super Collage theme font ─── -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:ital,wght@0,200..800;1,200..800&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<!-- ═══ MENU BAR ═══════════════════════════════════════════════════ -->
+<div id="menu-bar">
+  <div class="app-icon">&#10059; VO</div>
+  <div class="app-name">Vector Ornament Studio — generative black &amp; white ornaments, exported as SVG</div>
+</div>
+
+<!-- ═══ WORKSPACE ══════════════════════════════════════════════════ -->
+<main id="workspace">
+
+  <!-- CANVAS WINDOW -->
+  <div class="mac-window" id="stage-window">
+    <div class="titlebar">
+      <div class="close-box"></div>
+      <div class="title-text" id="stage-title">Vector Ornament Studio</div>
+    </div>
+    <div id="stage"></div>
+  </div>
+
+  <!-- CONTROL PANEL -->
+  <div class="mac-window" id="panel">
+    <div class="titlebar">
+      <div class="title-text">Controls</div>
+    </div>
+    <div class="window-content controls">
+
+      <div class="field">
+        <label for="type">Ornament type</label>
+        <select id="type">
+          <option value="bauble">Bauble</option>
+          <option value="teardrop">Teardrop</option>
+          <option value="snowflake">Snowflake</option>
+          <option value="background">Background</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="palette">Style</label>
+        <select id="palette">
+          <option value="solid">Black on White</option>
+          <option value="outline">Outline (black linework)</option>
+          <option value="inverted">White on Black</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="complexity">Detail: <span class="value" id="complexity-value">3</span></label>
+        <input id="complexity" type="range" min="1" max="6" step="1" value="3">
+      </div>
+
+      <div id="sliders"></div>
+
+      <div class="field">
+        <label for="seed">Seed</label>
+        <div id="seed-row">
+          <input id="seed" class="mac-input" type="text">
+          <button id="btn-seed" class="mac-btn" title="Use this seed">Set</button>
+        </div>
+      </div>
+
+      <button id="btn-randomize" class="mac-btn" title="Randomize all sliders and the seed">⚄ Randomize</button>
+      <button id="btn-new" class="mac-btn">✨ New Design</button>
+      <button id="btn-download" class="mac-btn primary">⬇ Download SVG</button>
+
+    </div>
+  </div>
+</main>
+
+<footer>
+  Click the artwork (or press <kbd>N</kbd>) for a new design. Ornaments export as transparent SVG
+  vectors ready for plotters, cutters, and printers; the Background type generates a full
+  decorative sheet, exported as drawn.
+</footer>
+
+<script>
+// ---------------------------------------------------------------- settings
+// US Letter page: 8.5 × 11 inches at 100 px per inch. All drawing code
+// positions relative to W/H, so these are the single source of truth.
+const W = 850;
+const H = 1100;
+
+let seed = Math.floor(Math.random() * 90000) + 10000;
+let ornamentType = 'bauble';
+let paletteKey = 'solid';
+let complexity = 3;
+
+// ─── per-type parameter sliders ────────────────────────────────────────
+// Each ornament type exposes its own set of sliders. Values live in P and
+// persist while switching types; a type's sliders are built on selection.
+const SLIDER_DEFS = {
+  bauble: [
+    { key: 'size',           label: 'Size',           min: 0.5,  max: 1.4, step: 0.05, def: 1 },
+    { key: 'hang',           label: 'Hang position',  min: 0.35, max: 0.75, step: 0.01, def: 0.54 },
+    { key: 'patternScale',   label: 'Pattern size',   min: 0.4,  max: 1.2, step: 0.05, def: 1 },
+    { key: 'patternDensity', label: 'Pattern count',  min: 0.4,  max: 2,   step: 0.1,  def: 1 },
+    { key: 'patternWeight',  label: 'Pattern weight', min: 0.4,  max: 2,   step: 0.1,  def: 1 },
+    { key: 'shine',          label: 'Shine',          min: 0,    max: 2,   step: 0.1,  def: 1 },
+  ],
+  teardrop: [
+    { key: 'size',           label: 'Size',           min: 0.5,  max: 1.4, step: 0.05, def: 1 },
+    { key: 'hang',           label: 'Tip position',   min: 0.04, max: 0.3, step: 0.01, def: 0.10 },
+    { key: 'bulge',          label: 'Bulge',          min: 0.6,  max: 1.4, step: 0.05, def: 1 },
+    { key: 'patternDensity', label: 'Pattern count',  min: 0.4,  max: 2,   step: 0.1,  def: 1 },
+    { key: 'patternWeight',  label: 'Pattern weight', min: 0.4,  max: 2,   step: 0.1,  def: 1 },
+    { key: 'shine',          label: 'Shine',          min: 0,    max: 2,   step: 0.1,  def: 1 },
+  ],
+  // Snowflake mode A: hand-drawn dendrite (see drawSnowflake)
+  snowflake: [
+    { key: 'growth',         label: 'Growth',         min: 0,    max: 1,   step: 1,    def: 1, map: ['Dendrite', 'Crystal'] },
+    { key: 'size',           label: 'Size',           min: 0.5,  max: 1.1, step: 0.05, def: 1 },
+    { key: 'arms',           label: 'Arms',           min: 4,    max: 12,  step: 1,    def: 4 },
+    { key: 'spread',         label: 'Branch spread',  min: 0.4,  max: 1.1, step: 0.05, def: 1 },
+    { key: 'branchLength',   label: 'Branch length',  min: 0.4,  max: 1.3, step: 0.05, def: 1 },
+    { key: 'crystals',       label: 'Crystals',       min: 0,    max: 2,   step: 0.1,  def: 1 },
+  ],
+  // Snowflake mode B: Reiter cellular crystal growth (see runCrystalCA).
+  // alpha = diffusion rate, beta = background vapour, gamma = vapour feed.
+  // beta high + gamma high -> hexagonal plates; beta low -> fern-like dendrites.
+  // smoothing traces the water-field iso-contour instead of raw cell hexagons.
+  snowflakeCA: [
+    { key: 'growth',         label: 'Growth',         min: 0,    max: 1,   step: 1,    def: 1, map: ['Dendrite', 'Crystal'] },
+    { key: 'size',           label: 'Size',           min: 0.5,  max: 1.2, step: 0.05, def: 1 },
+    { key: 'beta',           label: 'Humidity β',     min: 0.2,  max: 0.9, step: 0.01, def: 0.4 },
+    { key: 'alpha',          label: 'Diffusion α',    min: 0.3,  max: 2,   step: 0.05, def: 1 },
+    { key: 'gamma',          label: 'Vapour γ',       min: 0,    max: 0.02, step: 0.0005, def: 0.001 },
+    { key: 'steps',          label: 'Growth steps',   min: 60,   max: 480, step: 10,  def: 300 },
+    { key: 'cells',          label: 'Resolution',     min: 40,   max: 100, step: 2,   def: 60 },
+    { key: 'smooth',         label: 'Smoothing',      min: 0,    max: 3,   step: 1,   def: 2 },
+    { key: 'separation',     label: 'Arm separation', min: 0,    max: 30,  step: 1,   def: 10 },
+  ],
+  background: [
+    { key: 'density',      label: 'Confetti count', min: 0.2, max: 2.5, step: 0.1, def: 1 },
+    { key: 'sprinkleSize', label: 'Confetti size',  min: 0.4, max: 2,   step: 0.1, def: 1 },
+    { key: 'margin',       label: 'Frame inset',    min: 20,  max: 120, step: 2,   def: 28 },
+    { key: 'frameGap',     label: 'Frame gap',      min: 4,   max: 24,  step: 1,   def: 12 },
+  ]
+};
+
+const P = {};        // live slider values
+let sliderDefs = []; // defs for the selected type
+
+// Snowflakes have two growth modes; the CA crystal is the default.
+function currentDefs() {
+  if (ornamentType === 'snowflake' && (P.growth === undefined ? 1 : P.growth) >= 1) {
+    return SLIDER_DEFS.snowflakeCA;
+  }
+  return SLIDER_DEFS[ornamentType];
+}
+
+function setType(t) {
+  ornamentType = t;
+  sliderDefs = currentDefs();
+  buildSliders();
+  redraw();
+}
+
+function buildSliders() {
+  sliderDefs.forEach(d => { if (P[d.key] === undefined) P[d.key] = d.def; });
+  const host = document.getElementById('sliders');
+  host.innerHTML = '';
+  for (const d of sliderDefs) {
+    const wrap = document.createElement('div');
+    wrap.className = 'field';
+    const lab = document.createElement('label');
+    lab.innerHTML = d.label + ': <span class="value"></span>';
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = d.min;
+    input.max = d.max;
+    input.step = d.step;
+    input.value = P[d.key];
+    const dec = Math.max(0, -Math.floor(Math.log10(d.step)));
+    const show = () => {
+      lab.querySelector('.value').textContent =
+        d.map ? d.map[Math.round(P[d.key])] : P[d.key].toFixed(dec);
+    };
+    input.addEventListener('input', () => {
+      P[d.key] = parseFloat(input.value);
+      if (d.key === 'growth') {           // growth mode swaps the slider set
+        sliderDefs = currentDefs();
+        buildSliders();
+      } else {
+        show();
+      }
+      redraw();
+    });
+    show();
+    wrap.appendChild(lab);
+    wrap.appendChild(input);
+    host.appendChild(wrap);
+  }
+}
+
+// Monochrome styles — strictly black & white output, no grays.
+// darkBody / darkBg tell the highlight logic what color a shine should be.
+const STYLES = {
+  solid: {    // solid black ornament on white
+    bg: '#ffffff', body: '#000000', line: '#000000',
+    accents: ['#ffffff'],          // pattern colors ON the ornament body
+    deco: ['#000000'],             // decorations on the background
+    metal: '#000000', cord: '#000000', sprinkle: ['#000000'],
+    darkBody: true, darkBg: false
+  },
+  outline: {  // white ornament with black linework
+    bg: '#ffffff', body: '#ffffff', line: '#000000',
+    accents: ['#000000'],
+    deco: ['#000000'],
+    metal: '#000000', cord: '#000000', sprinkle: ['#000000'],
+    darkBody: false, darkBg: false
+  },
+  inverted: { // white ornament on solid black
+    bg: '#000000', body: '#ffffff', line: '#ffffff',
+    accents: ['#000000'],
+    deco: ['#ffffff'],
+    metal: '#ffffff', cord: '#ffffff', sprinkle: ['#ffffff'],
+    darkBody: false, darkBg: true
+  }
+};
+
+// ---------------------------------------------------------------- helpers
+function pick(arr) {
+  return arr[Math.floor(random(arr.length))];
+}
+
+function star(x, y, r1, r2, n, rot) {
+  beginShape();
+  for (let i = 0; i < n * 2; i++) {
+    const r = i % 2 === 0 ? r1 : r2;
+    const a = rot + (i * TAU) / (n * 2);
+    vertex(x + r * cos(a), y + r * sin(a));
+  }
+  endShape(CLOSE);
+}
+
+function hexagon(x, y, r, rot) {
+  beginShape();
+  for (let i = 0; i < 6; i++) {
+    const a = rot + (i * TAU) / 6;
+    vertex(x + r * cos(a), y + r * sin(a));
+  }
+  endShape(CLOSE);
+}
+
+// Confetti sprinkled on the background sheet — all tiny solid vector shapes.
+function drawSprinkles(mult = 1) {
+  const n = Math.max(1, Math.round((10 + complexity * 5) * P.density));
+  noStroke();
+  for (let i = 0; i < n; i++) {
+    const x = random(30, W - 30);
+    const y = random(30, H - 30);
+    const kind = Math.floor(random(3));
+    fill(pick(STYLES[paletteKey].sprinkle));
+    if (kind === 0) {
+      circle(x, y, random(3, 9) * mult);
+    } else if (kind === 1) {
+      star(x, y, random(5, 10) * mult, random(1.5, 3) * mult, random() < 0.5 ? 5 : 4, random(TAU));
+    } else {
+      push();
+      translate(x, y);
+      rotate(random(TAU));
+      rectMode(CENTER);
+      rect(0, 0, random(4, 10) * mult, random(1.5, 3) * mult);
+      rectMode(CORNER);
+      pop();
+    }
+  }
+}
+
+
+// ---------------------------------------------------------------- sketch
+function setup() {
+  const c = createCanvas(W, H, SVG);
+  c.parent('stage');
+  noLoop();
+
+  // -- UI wiring (native DOM events so handlers receive the event) ------
+  const el = id => document.getElementById(id);
+
+  el('type').addEventListener('change', e => { setType(e.target.value); });
+  el('palette').addEventListener('change', e => { paletteKey = e.target.value; redraw(); });
+  el('complexity').addEventListener('input', e => {
+    complexity = int(e.target.value);
+    el('complexity-value').textContent = complexity;
+    redraw();
+  });
+
+  el('btn-randomize').addEventListener('click', () => {
+    for (const d of sliderDefs) {
+      let v = d.min + Math.random() * (d.max - d.min);
+      v = Math.round(v / d.step) * d.step;
+      v = Math.min(d.max, Math.max(d.min, v));
+      P[d.key] = parseFloat(v.toFixed(4));
+    }
+    sliderDefs = currentDefs();            // growth mode may have changed
+    buildSliders();
+    newDesign();                           // fresh seed for the fresh layout
+  });
+  el('btn-new').addEventListener('click', newDesign);
+  el('btn-download').addEventListener('click', downloadSVG);
+  el('btn-seed').addEventListener('click', () => {
+    const v = parseInt(el('seed').value, 10);
+    if (!isNaN(v)) { seed = v; updateSeedLabel(); redraw(); }
+  });
+  el('seed').addEventListener('keydown', e => {
+    if (e.key === 'Enter') el('btn-seed').click();
+  });
+  el('stage').addEventListener('click', newDesign);
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'n' || e.key === 'N') && document.activeElement !== el('seed')) newDesign();
+  });
+
+  updateSeedLabel();
+  setType(ornamentType);   // builds sliders + first draw
+}
+
+function updateSeedLabel() {
+  document.getElementById('seed').value = String(seed);
+}
+
+function newDesign() {
+  seed = Math.floor(Math.random() * 90000) + 10000;
+  updateSeedLabel();
+  redraw();
+}
+
+// Download the artwork as SVG. The canvas only ever contains what the user
+// chose to draw — the ornament alone, or a full Background sheet — so the
+// export is a straight serialization. Transparent unless the Background
+// type's paper fill is part of the design.
+function downloadSVG() {
+  const src = document.querySelector('#stage svg');
+  if (!src) return;
+  const svg = src.cloneNode(true);
+
+  const xml = '<?xml version="1.0" standalone="no"?>\n' +
+              new XMLSerializer().serializeToString(svg);
+  const blob = new Blob([xml], { type: 'image/svg+xml' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const base = ornamentType === 'background' ? 'background' : 'ornament-' + ornamentType;
+  a.download = base + '-' + seed + '.svg';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function draw() {
+  randomSeed(seed);                       // deterministic per seed
+  clear();                                // reset the SVG DOM tree
+
+  const pal = STYLES[paletteKey];
+  strokeJoin(ROUND);
+  strokeCap(ROUND);
+
+  // The backdrop is only generated when the user picks the Background
+  // type — every other type draws the ornament alone, on transparency.
+  if (ornamentType === 'background') drawBackground(pal);
+  else if (ornamentType === 'bauble') drawBauble(pal);
+  else if (ornamentType === 'teardrop') drawTeardrop(pal);
+  else drawSnowflake(pal);
+
+  updateStageTitle();
+}
+
+// A generated background sheet: paper, confetti field, and a print-style
+// frame. As an ornament type it is the artwork itself, so it is exported
+// as drawn.
+function drawBackground(pal) {
+  noStroke();
+  fill(pal.bg);
+  rect(0, 0, W, H);
+  drawSprinkles(P.sprinkleSize);
+
+  noFill();
+  stroke(pal.line);
+  strokeWeight(3);
+  rect(P.margin, P.margin, W - 2 * P.margin, H - 2 * P.margin);
+  strokeWeight(1);
+  const inner = P.margin + P.frameGap;
+  rect(inner, inner, W - 2 * inner, H - 2 * inner);
+}
+
+// Document-style window title, like Super Collage's canvas titlebar.
+function updateStageTitle() {
+  const names = { bauble: 'Bauble', teardrop: 'Teardrop', snowflake: 'Snowflake', background: 'Background' };
+  const t = document.getElementById('stage-title');
+  if (t) t.textContent = 'Ornament #' + seed + ' — ' + (names[ornamentType] ?? ornamentType) + ' — ' + (W / 100) + ' × ' + (H / 100) + ' in (letter)';
+}
+
+// ---------------------------------------------------------------- bauble
+function drawBauble(pal) {
+  const cx = W / 2;
+  const R = W * 0.30 * P.size;
+  // clamp so even an oversized bauble stays on the page
+  const cy = Math.max(R + 70, Math.min(H * P.hang, H - R - 40));
+  const capY = cy - R;
+
+  // hanging cord
+  noFill();
+  stroke(pal.cord);
+  strokeWeight(4);
+  const wob = random(-60, 60);
+  bezier(cx, -10, cx + wob, H * 0.06, cx - wob * 0.6, H * 0.10, cx, capY - 40);
+
+  // metal ring
+  noFill();
+  stroke(pal.metal);
+  strokeWeight(7);
+  ellipse(cx, capY - 44, 20, 26);
+
+  // cap
+  noStroke();
+  fill(pal.metal);
+  rect(cx - 17, capY - 22, 34, 24, 5);
+
+  // body
+  stroke(pal.line);
+  strokeWeight(3);
+  fill(pal.body);
+  circle(cx, cy, R * 2);
+
+  // interior pattern (stays inside the circle — vector-clipped by math)
+  drawBodyPattern(cx, cy, R * 0.94 * P.patternScale, pal);
+
+  // glass highlight — a solid vector ellipse, colored for the current style
+  if (P.shine > 0) {
+    if (pal.darkBody) {
+      noStroke();
+      fill('#ffffff');
+    } else if (pal.darkBg) {
+      noStroke();
+      fill('#000000');
+    } else {
+      noFill();
+      stroke(pal.line);
+      strokeWeight(3);
+    }
+    push();
+    translate(cx - R * 0.38, cy - R * 0.48);
+    rotate(-QUARTER_PI);
+    ellipse(0, 0, R * 0.55 * P.shine, R * 0.24 * P.shine);
+    pop();
+  }
+
+  // optional ribbon bow on the ring
+  if (random() < 0.45) {
+    noStroke();
+    fill(pick(pal.deco));
+    for (const s of [-1, 1]) {
+      push();
+      translate(cx + s * 16, capY - 50);
+      rotate(s * 0.5);
+      beginShape();
+      vertex(0, 0);
+      bezierVertex(s * 26, -16, s * 30, 8, 0, 4);
+      bezierVertex(s * 22, 6, s * 18, -4, 0, 0);
+      endShape(CLOSE);
+      pop();
+    }
+    circle(cx, capY - 48, 10);
+  }
+}
+
+function drawBodyPattern(cx, cy, R, pal) {
+  const m = R * 0.08;                       // inner margin
+  const kind = Math.floor(random(6));
+  const wt = P.patternWeight;               // stroke weight multiplier
+  const n = Math.max(1, Math.round((3 + complexity) * P.patternDensity));
+
+  if (kind === 0) {
+    // Angled stripes, each clipped to the circle with chord math
+    push();
+    translate(cx, cy);
+    rotate(random(TAU));
+    const gap = (R * 2 - m * 2) / (n - 1);
+    for (let i = 0; i < n; i++) {
+      const dy = -R + m + gap * i;
+      const half = sqrt(max(0, R * R - dy * dy)) - m * 0.4;
+      if (half <= 0) continue;
+      stroke(pal.accents[i % pal.accents.length]);
+      strokeWeight(gap * random(0.28, 0.45) * wt);
+      line(-half, dy, half, dy);
+    }
+    pop();
+
+  } else if (kind === 1) {
+    // Polka-dot grid, only dots that fit inside the circle
+    noStroke();
+    const s = R / (1.5 + complexity * P.patternDensity);
+    for (let gx = -R; gx <= R; gx += s) {
+      for (let gy = -R; gy <= R; gy += s) {
+        const x = cx + gx + random(-s, s) * 0.3;
+        const y = cy + gy + random(-s, s) * 0.3;
+        if (gx * gx + gy * gy < (R - m) * (R - m)) {
+          fill(pal.accents[Math.floor(random(pal.accents.length))]);
+          circle(x, y, s * random(0.25, 0.5) * wt);
+        }
+      }
+    }
+
+  } else if (kind === 2) {
+    // Concentric rings
+    noFill();
+    for (let i = 0; i < n; i++) {
+      const r = lerp(m, R - m, i / max(1, n - 1));
+      stroke(pal.accents[i % pal.accents.length]);
+      strokeWeight(random(3, 10) * wt);
+      circle(cx, cy, r * 2);
+    }
+
+  } else if (kind === 3) {
+    // Spiral drawn as a single polyline
+    noFill();
+    stroke(pick(pal.accents));
+    strokeWeight(random(6, 12) * wt);
+    const turns = 2 + complexity * 0.6 * P.patternDensity;
+    beginShape();
+    for (let a = 0; a <= turns * TAU; a += TAU / 64) {
+      const r = m + (R - m) * (a / (turns * TAU));
+      vertex(cx + r * cos(a), cy + r * sin(a));
+    }
+    endShape();
+
+  } else if (kind === 4) {
+    // Chevron arcs
+    noFill();
+    for (let i = 0; i < n; i++) {
+      const r = lerp(m, R - m, i / max(1, n - 1));
+      const start = random(TAU);
+      const span = random(PI * 0.7, PI * 1.5);
+      stroke(pal.accents[i % pal.accents.length]);
+      strokeWeight(random(7, 16) * wt);
+      arc(cx, cy, r * 2, r * 2, start, start + span);
+    }
+
+  } else {
+    // Starburst rays + tips
+    const rays = Math.max(2, Math.round(complexity * 4 * P.patternDensity));
+    for (let i = 0; i < rays; i++) {
+      const a = (i * TAU) / rays + random(-0.15, 0.15);
+      const r0 = random(R * 0.1, R * 0.3);
+      const r1 = R - m;
+      stroke(pal.accents[i % pal.accents.length]);
+      strokeWeight(random(3, 8) * wt);
+      line(cx + r0 * cos(a), cy + r0 * sin(a), cx + r1 * cos(a), cy + r1 * sin(a));
+      noStroke();
+      fill(pal.accents[(i + 1) % pal.accents.length]);
+      circle(cx + r1 * cos(a), cy + r1 * sin(a), random(8, 16) * wt);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- teardrop
+function drawTeardrop(pal) {
+  const cx = W / 2;
+  const topY = H * P.hang;
+  const w = W * 0.24 * P.size * P.bulge;    // widest half-width & bottom radius
+  const bcY = Math.min(topY + H * 0.52 * P.size, H - w - 60);
+  const k = 0.5523;                         // circle-approximation constant
+
+  // hanging cord straight to the tip
+  noFill();
+  stroke(pal.cord);
+  strokeWeight(4);
+  line(cx, -10, cx, topY - 26);
+
+  // metal ring + cap
+  noFill();
+  stroke(pal.metal);
+  strokeWeight(7);
+  ellipse(cx, topY - 32, 18, 24);
+  noStroke();
+  fill(pal.metal);
+  rect(cx - 14, topY - 20, 28, 20, 5);
+
+  // teardrop body: tip + two bezier bulges + two bottom quarter-circle beziers
+  stroke(pal.line);
+  strokeWeight(3);
+  fill(pal.body);
+  beginShape();
+  vertex(cx, topY);
+  bezierVertex(cx + w * 0.72, topY + (bcY - topY) * 0.42, cx + w, bcY - w * 0.62, cx + w, bcY);
+  bezierVertex(cx + w, bcY + k * w, cx + k * w, bcY + w, cx, bcY + w);
+  bezierVertex(cx - k * w, bcY + w, cx - w, bcY + k * w, cx - w, bcY);
+  bezierVertex(cx - w, bcY - w * 0.62, cx - w * 0.72, topY + (bcY - topY) * 0.42, cx, topY);
+  endShape(CLOSE);
+
+  // pattern on the inscribed circle of the round part
+  drawBodyPattern(cx, bcY, w * 0.88, pal);
+
+  // highlight
+  if (P.shine > 0) {
+    if (pal.darkBody) {
+      noStroke();
+      fill('#ffffff');
+    } else if (pal.darkBg) {
+      noStroke();
+      fill('#000000');
+    } else {
+      noFill();
+      stroke(pal.line);
+      strokeWeight(3);
+    }
+    push();
+    translate(cx - w * 0.4, bcY - w * 0.45);
+    rotate(-QUARTER_PI);
+    ellipse(0, 0, w * 0.5 * P.shine, w * 0.22 * P.shine);
+    pop();
+  }
+}
+
+// ------------------------------------------------- Reiter crystal growth
+// Clifford Reiter's local cellular model for snow crystal growth, run on a
+// hex axial grid and rendered as merged vector hexagons.
+//   s  — water in a cell; s >= 1 means frozen ice
+//   receptive cells (ice + their neighbours) store water permanently (v)
+//   free water (u) diffuses to the neighbour average: u += α/2 (ū − u)
+//   receptive cells gain γ vapour per step; grid edge feeds at β
+// beta/alpha/gamma span hexagonal plates through fern dendrites.
+const HEX_N = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+
+function runCrystalCA() {
+  const Rc = Math.round(P.cells);
+  const N = 2 * Rc + 1;
+  const total = N * N;
+  const alpha = P.alpha, beta = P.beta, gamma = P.gamma;
+  const steps = Math.round(P.steps);
+  const idx = (q, r) => (r + Rc) * N + (q + Rc);
+
+  // hex-shaped region |q|,|r|,|q+r| <= Rc; cells on the rim are edge feeders
+  const cq = [], cr = [], edge = [];
+  for (let r = -Rc; r <= Rc; r++) {
+    for (let q = -Rc; q <= Rc; q++) {
+      if (Math.abs(q + r) > Rc) continue;
+      cq.push(q); cr.push(r);
+      edge.push(Math.abs(q) === Rc || Math.abs(r) === Rc || Math.abs(q + r) === Rc ? 1 : 0);
+    }
+  }
+  const count = cq.length;
+
+  const s = new Float32Array(total).fill(beta);
+  s[idx(0, 0)] = 1;
+  const frozen = new Uint8Array(total);
+  frozen[idx(0, 0)] = 1;
+  const u = new Float32Array(total);
+  const v = new Float32Array(total);
+  const u2 = new Float32Array(total);
+  const s2 = new Float32Array(total);
+  const inHex = (q, r) => Math.abs(q) <= Rc && Math.abs(r) <= Rc && Math.abs(q + r) <= Rc;
+
+  let reach = 0;                            // crystal radius in cells
+  for (let step = 0; step < steps; step++) {
+    // split each cell's water into diffusing (u) and stored (v) parts
+    for (let ci = 0; ci < count; ci++) {
+      const q = cq[ci], r = cr[ci], i = idx(q, r);
+      let receptive = frozen[i];
+      if (!receptive) {
+        for (let k = 0; k < 6; k++) {
+          if (frozen[idx(q + HEX_N[k][0], r + HEX_N[k][1])]) { receptive = true; break; }
+        }
+      }
+      if (receptive) { u[i] = 0; v[i] = s[i] + gamma; }
+      else { u[i] = s[i]; v[i] = 0; }
+    }
+    // diffusion toward neighbour average; edge cells reset to background
+    for (let ci = 0; ci < count; ci++) {
+      const q = cq[ci], r = cr[ci], i = idx(q, r);
+      let un;
+      if (edge[ci]) {
+        un = beta;
+      } else {
+        let sum = 0;
+        for (let k = 0; k < 6; k++) sum += u[idx(q + HEX_N[k][0], r + HEX_N[k][1])];
+        un = u[i] + (alpha / 2) * (sum / 6 - u[i]);
+      }
+      u2[i] = un;
+      s2[i] = un + v[i];
+      if (s2[i] >= 1 && !frozen[i]) {
+        frozen[i] = 1;
+        reach = Math.max(reach, Math.abs(q), Math.abs(r), Math.abs(q + r));
+      }
+    }
+    // enforce perfect 6-fold symmetry: average s over its 6 rotations
+    for (let ci = 0; ci < count; ci++) {
+      const q = cq[ci], r = cr[ci];
+      let acc = 0, tq = q, tr = r;
+      for (let k = 0; k < 6; k++) {
+        acc += s2[idx(tq, tr)];
+        const nq = -tr, nr = tq + tr;       // rotate 60° in axial coords
+        tq = nq; tr = nr;
+      }
+      s[idx(q, r)] = acc / 6;
+    }
+    // stop before the crystal hits the feeder edge (otherwise high-humidity
+    // runs solidify the whole grid and the plate never keeps its shape)
+    if (reach >= Rc - 2) break;
+  }
+
+  // fill enclosed pockets so plates come out solid, not polka-dotted
+  const seen = new Uint8Array(total);
+  const stack = [];
+  for (let ci = 0; ci < count; ci++) {
+    const i = idx(cq[ci], cr[ci]);
+    if (!frozen[i] && edge[ci]) { seen[i] = 1; stack.push(i); }
+  }
+  while (stack.length) {
+    const i = stack.pop();
+    const q = (i % N) - Rc, r = Math.floor(i / N) - Rc;
+    for (let k = 0; k < 6; k++) {
+      const nq = q + HEX_N[k][0], nr = r + HEX_N[k][1];
+      if (!inHex(nq, nr)) continue;
+      const j = idx(nq, nr);
+      if (!frozen[j] && !seen[j]) { seen[j] = 1; stack.push(j); }
+    }
+  }
+  // NOTE: smoothing traces the s field, so every post-pass must mutate s
+  // (not just the frozen flags) or it would have no effect on the drawing.
+  for (let ci = 0; ci < count; ci++) {
+    const i = idx(cq[ci], cr[ci]);
+    if (!frozen[i] && !seen[i]) { frozen[i] = 1; if (s[i] < 1) s[i] = 1; }
+  }
+
+  // arm separation: branches from neighbouring arms collide in the wedge
+  // between them (30° + k·60°), merging the flake into a web. Prune cells
+  // that sit within `separation` degrees of a sector boundary and beyond the
+  // solid core, then keep only the component connected to the center so no
+  // floating islands remain.
+  const sep = Math.round(P.separation === undefined ? 10 : P.separation);
+  if (sep > 0) {
+    const coreR = reach * 0.35;
+    for (let ci = 0; ci < count; ci++) {
+      const q = cq[ci], r = cr[ci], i = idx(q, r);
+      if (!frozen[i]) continue;
+      // axial pixel position (unit spacing): axes sit at multiples of 60°
+      const px = Math.sqrt(3) * (q + r / 2);
+      const py = 1.5 * r;
+      const rad = Math.hypot(px, py);
+      if (rad <= coreR) continue;
+      let th = Math.atan2(py, px) * 180 / Math.PI;   // -180..180
+      let m = ((th % 60) + 60) % 60;                 // 0..60
+      const dAxis = Math.min(m, 60 - m);             // 0 = on an arm axis
+      if (dAxis > 30 - sep) { frozen[i] = 0; s[i] = 0; }
+    }
+    // connectivity: keep only cells reachable from the center seed
+    const keep = new Uint8Array(total);
+    keep[idx(0, 0)] = 1;
+    const conn = [idx(0, 0)];
+    while (conn.length) {
+      const i = conn.pop();
+      const q = (i % N) - Rc, r = Math.floor(i / N) - Rc;
+      for (let k = 0; k < 6; k++) {
+        const nq = q + HEX_N[k][0], nr = r + HEX_N[k][1];
+        if (!inHex(nq, nr)) continue;
+        const j = idx(nq, nr);
+        if (frozen[j] && !keep[j]) { keep[j] = 1; conn.push(j); }
+      }
+    }
+    for (let ci = 0; ci < count; ci++) {
+      const i = idx(cq[ci], cr[ci]);
+      if (frozen[i] && !keep[i]) { frozen[i] = 0; s[i] = 0; }
+    }
+  }
+
+  // harvest frozen cells + keep the scalar field for iso-contour smoothing
+  const out = [];
+  for (let ci = 0; ci < count; ci++) {
+    const i = idx(cq[ci], cr[ci]);
+    if (frozen[i]) out.push([cq[ci], cr[ci]]);
+  }
+  return { cells: out, s, Rc, N, idxOf: idx, inHex };
+}
+
+// Chaikin corner-cutting on a closed loop — rounds the staircase corners.
+function chaikinClosed(pts, iters) {
+  for (let it = 0; it < iters; it++) {
+    const out = [];
+    const n = pts.length;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[(i + 1) % n];
+      out.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]]);
+      out.push([0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+    }
+    pts = out;
+  }
+  return pts;
+}
+
+// Chain marching-squares segments into closed loops.
+function chainLoops(segs) {
+  const keyOf = p => p[0].toFixed(2) + ',' + p[1].toFixed(2);
+  const adj = new Map();
+  segs.forEach((sg, i) => {
+    for (const p of [sg[0], sg[1]]) {
+      const k = keyOf(p);
+      if (!adj.has(k)) adj.set(k, []);
+      adj.get(k).push(i);
+    }
+  });
+  const used = new Uint8Array(segs.length);
+  const loops = [];
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue;
+    used[i] = 1;
+    const loop = [segs[i][0], segs[i][1]];
+    let endKey = keyOf(loop[loop.length - 1]);
+    const startKey = keyOf(loop[0]);
+    let guard = segs.length + 2;
+    while (endKey !== startKey && guard-- > 0) {
+      let next = -1;
+      for (const si of (adj.get(endKey) || [])) {
+        if (!used[si]) { next = si; break; }
+      }
+      if (next < 0) break;
+      used[next] = 1;
+      const sg = segs[next];
+      loop.push(keyOf(sg[0]) === endKey ? sg[1] : sg[0]);
+      endKey = keyOf(loop[loop.length - 1]);
+    }
+    if (loop.length > 3) loops.push(loop);
+  }
+  return loops;
+}
+
+// Marching squares over the interpolated water field at threshold T.
+// Returns segments in axial (q, r) coordinates.
+function traceField(sArr, Rc, N, idxOf, T) {
+  const inHex = (q, r) => Math.abs(q) <= Rc && Math.abs(r) <= Rc && Math.abs(q + r) <= Rc;
+  const g = (q, r) => (inHex(q, r) ? sArr[idxOf(q, r)] : 0);
+  // bilinear-ish interpolation over the containing lattice triangle
+  const field = (qf, rf) => {
+    const q0 = Math.floor(qf), r0 = Math.floor(rf);
+    const fq = qf - q0, fr = rf - r0;
+    let a, b, c, wa, wb, wc;
+    if (fq + fr <= 1) {
+      a = [q0, r0]; b = [q0 + 1, r0]; c = [q0, r0 + 1];
+      wa = 1 - fq - fr; wb = fq; wc = fr;
+    } else {
+      a = [q0 + 1, r0 + 1]; b = [q0, r0 + 1]; c = [q0 + 1, r0];
+      wa = fq + fr - 1; wb = 1 - fq; wc = 1 - fr;
+    }
+    return g(a[0], a[1]) * wa + g(b[0], b[1]) * wb + g(c[0], c[1]) * wc;
+  };
+
+  const step = 0.5;                          // samples per cell
+  const lo = -Rc - 1, hi = Rc + 1;
+  const nx = Math.round((hi - lo) / step) + 1;
+  // sample the field once into a grid
+  const F = [];
+  for (let i = 0; i < nx; i++) {
+    const col = new Float32Array(nx);
+    for (let j = 0; j < nx; j++) col[j] = field(lo + i * step, lo + j * step);
+    F.push(col);
+  }
+  // marching squares (corners: A=(i,j) B=(i+1,j) C=(i+1,j+1) D=(i,j+1))
+  const segs = [];
+  const add = (p1, p2) => { if (p1 && p2) segs.push([p1, p2]); };
+  for (let i = 0; i < nx - 1; i++) {
+    for (let j = 0; j < nx - 1; j++) {
+      const v00 = F[i][j], v10 = F[i + 1][j], v11 = F[i + 1][j + 1], v01 = F[i][j + 1];
+      const code = (v00 > T ? 1 : 0) | (v10 > T ? 2 : 0) | (v11 > T ? 4 : 0) | (v01 > T ? 8 : 0);
+      if (code === 0 || code === 15) continue;
+      // marching-squares points come back in axial (q, r) coordinates
+      const px = (qi, ri) => [lo + qi * step, lo + ri * step];
+      const eAB = px(i + (T - v00) / (v10 - v00), j);
+      const eBC = px(i + 1, j + (T - v10) / (v11 - v10));
+      const eCD = px(i + (T - v01) / (v11 - v01), j + 1);
+      const eDA = px(i, j + (T - v00) / (v01 - v00));
+      switch (code) {
+        case 1:  add(eDA, eAB); break;
+        case 2:  add(eAB, eBC); break;
+        case 3:  add(eDA, eBC); break;
+        case 4:  add(eBC, eCD); break;
+        case 5:  add(eDA, eAB); add(eBC, eCD); break;
+        case 6:  add(eAB, eCD); break;
+        case 7:  add(eDA, eCD); break;
+        case 8:  add(eCD, eDA); break;
+        case 9:  add(eAB, eCD); break;
+        case 10: add(eAB, eBC); add(eCD, eDA); break;
+        case 11: add(eBC, eCD); break;
+        case 12: add(eBC, eDA); break;
+        case 13: add(eAB, eBC); break;
+        case 14: add(eAB, eDA); break;
+      }
+    }
+  }
+  return chainLoops(segs);
+}
+
+// Render the grown crystal as ONE path element. With smoothing > 0 the
+// crystal silhouette is traced from the interpolated water field
+// (marching squares + Chaikin rounds) instead of raw cell hexagons; the
+// bounding box is scaled to fit the letter page either way.
+function drawCrystalFlake(pal) {
+  const cx = W / 2;
+  const cy = H * 0.50;
+
+  // make sure the svgcanvas wrapper exists before appending the manual path
+  noStroke();
+  noFill();
+  circle(-100, -100, 2);
+
+  const res = runCrystalCA();
+  const frozen = res.cells;
+
+  // bounding box in axial pixel units (before scaling)
+  let minA = Infinity, maxA = -Infinity, minR = Infinity, maxR = -Infinity;
+  for (let i = 0; i < frozen.length; i++) {
+    const a = frozen[i][0] + frozen[i][1] / 2;
+    const r = frozen[i][1];
+    if (a < minA) minA = a; if (a > maxA) maxA = a;
+    if (r < minR) minR = r; if (r > maxR) maxR = r;
+  }
+  const qw = Math.max(1, maxA - minA);
+  const rh = Math.max(1, maxR - minR);
+  const targetW = W * 0.85, targetH = H * 0.68;
+  const sp = Math.min(targetW / (Math.sqrt(3) * qw), targetH / (1.5 * rh)) * P.size;
+  const ox = cx - sp * Math.sqrt(3) * (minA + maxA) / 2;
+  const oy = cy - 1.5 * sp * (minR + maxR) / 2;
+
+  const dx = sp * Math.sqrt(3) / 2, dy = sp / 2;
+  const toPx = p => [ox + sp * Math.sqrt(3) * (p[0] + p[1] / 2), oy + 1.5 * sp * p[1]];
+
+  let d = '';
+  const smoothIters = Math.round(P.smooth === undefined ? 2 : P.smooth);
+  if (smoothIters >= 1) {
+    // iso-contour of the water field, rounded by Chaikin passes
+    const loops = traceField(res.s, res.Rc, res.N, res.idxOf, 0.95);
+    const minArea = 2 * sp * sp;             // drop specks smaller than ~2 cells
+    for (const loop of loops) {
+      const pts = chaikinClosed(loop, smoothIters).map(toPx);
+      if (pts.length < 3) continue;
+      // shoelace area — skip tiny islands created by near-threshold blobs
+      let area = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+      if (Math.abs(area) < minArea) continue;
+      d += 'M' + pts[0][0].toFixed(2) + ' ' + pts[0][1].toFixed(2);
+      for (let i = 1; i < pts.length; i++) {
+        d += 'L' + pts[i][0].toFixed(2) + ' ' + pts[i][1].toFixed(2);
+      }
+      d += 'Z';
+    }
+  } else {
+    // raw hexagons, one subpath per frozen cell
+    for (let i = 0; i < frozen.length; i++) {
+      const q = frozen[i][0], r = frozen[i][1];
+      const X = ox + sp * Math.sqrt(3) * (q + r / 2);
+      const Y = oy + 1.5 * sp * r;
+      d += 'M' + (X).toFixed(2) + ' ' + (Y - sp).toFixed(2) +
+           'L' + (X + dx).toFixed(2) + ' ' + (Y - dy).toFixed(2) +
+           'L' + (X + dx).toFixed(2) + ' ' + (Y + dy).toFixed(2) +
+           'L' + (X).toFixed(2) + ' ' + (Y + sp).toFixed(2) +
+           'L' + (X - dx).toFixed(2) + ' ' + (Y + dy).toFixed(2) +
+           'L' + (X - dx).toFixed(2) + ' ' + (Y - dy).toFixed(2) + 'Z';
+    }
+  }
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', d);
+  path.setAttribute('fill', pal.line);
+  path.setAttribute('stroke', 'none');
+  path.setAttribute('fill-rule', 'evenodd');
+  const svg = document.querySelector('#stage svg');
+  const wrapper = svg ? svg.querySelector(':scope > g') : null;
+  (wrapper ?? svg).appendChild(path);
+}
+
+// ---------------------------------------------------------------- snowflake
+function drawSnowflake(pal) {
+  if ((P.growth === undefined ? 1 : P.growth) >= 1) {
+    drawCrystalFlake(pal);
+    return;
+  }
+  const cx = W / 2;
+  const cy = H * 0.50;
+  const R = W * 0.38 * P.size;
+  const arms = Math.round(P.arms);
+
+  push();
+  translate(cx, cy);
+  stroke(pal.line);
+  strokeWeight(10);
+
+  // hexagonal core
+  noFill();
+  strokeWeight(8);
+  hexagon(0, 0, R * 0.14, PI / 6);
+  noStroke();
+  fill(pal.line);
+  circle(0, 0, 14);
+  pop();
+
+  // one arm spec is rolled ONCE, then stamped at every rotation — that is
+  // what makes the flake truly symmetric (not just rotationally arranged)
+  const spec = buildArmSpec(R, pal);
+  for (let a = 0; a < arms; a++) {
+    push();
+    translate(cx, cy);
+    rotate((a * TAU) / arms);
+    drawArmSpec(spec, R, pal);
+    pop();
+  }
+
+  // tiny crystals floating around the flake — placed symmetrically, one
+  // random ring position per sector, stamped at every rotation
+  noStroke();
+  const perArm = Math.max(0, Math.round((6 + complexity * 3) * P.crystals / arms));
+  for (let f = 0; f < perArm; f++) {
+    const ang = random(TAU);
+    const rr = random(R * 0.75, R * 1.05);
+    const sz = random(3, 8);
+    const col = pal.deco[f % pal.deco.length];
+    fill(col);
+    for (let a = 0; a < arms; a++) {
+      const th = ang + (a * TAU) / arms;
+      circle(cx + rr * cos(th), cy + rr * sin(th), sz);
+    }
+  }
+}
+
+// Roll a single arm's geometry with all randomness up-front.
+function buildArmSpec(R, pal) {
+  const spec = { branches: [], tip: null, blob: null };
+  const branches = 2 + Math.floor(random(complexity));
+  for (let i = 0; i < branches; i++) {
+    const t = random(0.35, 0.92);
+    spec.branches.push({
+      y: -lerp(R * 0.28, R * 0.92, t),
+      len: R * 0.30 * (1 - t * 0.55) * P.branchLength,
+      spread: random(0.5, 1.05) * P.spread,
+      w: random(5, 8),
+      twigW: random(3, 4.5),
+      twig: R * 0.30 * (1 - t * 0.55) * P.branchLength * 0.3
+    });
+  }
+  if (random() < 0.4 * P.crystals) {
+    spec.tip = { star: true, rot: random(TAU), col: pick(pal.deco) };
+  } else {
+    spec.tip = { star: false, dia: random(10, 20), col: pick(pal.deco) };
+  }
+  if (random() < 0.5 * P.crystals) {
+    spec.blob = { y: -random(R * 0.3, R * 0.6), r: random(6, 12), rot: random(TAU), col: pick(pal.deco) };
+  }
+  return spec;
+}
+
+// Draw the pre-rolled arm (no randomness here — identical every stamp).
+function drawArmSpec(spec, R, pal) {
+  // main shaft (pointing up)
+  stroke(pal.line);
+  strokeWeight(9);
+  line(0, -R * 0.12, 0, -R);
+
+  for (const b of spec.branches) {
+    strokeWeight(b.w);
+    for (const s of [-1, 1]) {
+      const tipX = s * b.len * cos(b.spread);
+      const tipY = b.y - b.len * sin(b.spread);
+      line(0, b.y, tipX, tipY);
+      // two twigs at each branch tip
+      strokeWeight(b.twigW);
+      line(tipX, tipY, tipX + s * b.twig * cos(b.spread + 0.8), tipY - b.twig * sin(b.spread + 0.8));
+      line(tipX, tipY, tipX + s * b.twig * cos(b.spread - 0.8), tipY - b.twig * sin(b.spread - 0.8));
+    }
+  }
+
+  // tip decoration: dot or star
+  noStroke();
+  if (spec.tip.star) {
+    fill(spec.tip.col);
+    star(0, -R, 12, 5, 5, spec.tip.rot);
+  } else {
+    noFill();
+    stroke(spec.tip.col);
+    strokeWeight(6);
+    circle(0, -R, spec.tip.dia);
+  }
+
+  // a small crystal blob somewhere mid-arm
+  if (spec.blob) {
+    noStroke();
+    fill(spec.blob.col);
+    hexagon(0, spec.blob.y, spec.blob.r, spec.blob.rot);
+  }
+}
+</script>
+</body>
+</html>
