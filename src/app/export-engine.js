@@ -490,7 +490,12 @@ export const ExportEngine = {
 
     // Solid layers
     for (const layer of plate.solidLayers) {
-      if (!layer._processedCanvas && !layer._originalCanvas && !layer.isText) continue;
+      // A hydrated layer starts with both bitmaps null (Layer.fromRecord);
+      // SVG layers keep it that way — their source is _svgImage, which
+      // processLayer renders happily. Require a real source, not a cached
+      // bitmap, or hydrated SVG layers silently vanish from every plate.
+      if (!layer._processedCanvas && !layer._originalCanvas &&
+          !(layer.isSvg && layer._svgImage) && !layer.isText) continue;
       await tick(layer);
       const sourceCanvas = await ImageProcessor.processLayer(layer, { forExport: true });
       if (!sourceCanvas) continue;
@@ -500,7 +505,12 @@ export const ExportEngine = {
     // Mixed-ink layers: render each constituent ink as its own plate
     // contribution at the specified coverage (grayscale density).
     for (const { layer, coverage } of (plate.mixedInkContributions || [])) {
-      if (!layer._processedCanvas && !layer._originalCanvas && !layer.isText) continue;
+      // A hydrated layer starts with both bitmaps null (Layer.fromRecord);
+      // SVG layers keep it that way — their source is _svgImage, which
+      // processLayer renders happily. Require a real source, not a cached
+      // bitmap, or hydrated SVG layers silently vanish from every plate.
+      if (!layer._processedCanvas && !layer._originalCanvas &&
+          !(layer.isSvg && layer._svgImage) && !layer.isText) continue;
       await tick(layer);
       const sourceCanvas = await ImageProcessor.processLayer(layer, { forExport: true, colorOverride: color });
       if (!sourceCanvas) continue;
@@ -541,7 +551,12 @@ export const ExportEngine = {
     // color dominance or by a fixed ink-mix coverage).
     for (const contrib of plate.gradContributions) {
       const { layer, stopIdx, weight } = contrib;
-      if (!layer._processedCanvas && !layer._originalCanvas && !layer.isText) continue;
+      // A hydrated layer starts with both bitmaps null (Layer.fromRecord);
+      // SVG layers keep it that way — their source is _svgImage, which
+      // processLayer renders happily. Require a real source, not a cached
+      // bitmap, or hydrated SVG layers silently vanish from every plate.
+      if (!layer._processedCanvas && !layer._originalCanvas &&
+          !(layer.isSvg && layer._svgImage) && !layer.isText) continue;
       await tick(layer);
       const sourceCanvas = await ImageProcessor.processLayer(layer, { forExport: true });
       if (!sourceCanvas) continue;
@@ -1283,8 +1298,11 @@ export const ExportEngine = {
     outCtx.fillRect(0, 0, width, height);
     const tiles = this._pageTiles(width, height);
 
-    // Exclude mask layers — they render as part of their paired base layer
-    const visibleLayers = layers.filter(l => l.visible && !l.isMaskFor && (l._processedCanvas || l._originalCanvas || l.isColorSeparation || l.isText));
+    // Exclude mask layers — they render as part of their paired base layer.
+    // Hydrated SVG layers carry no bitmaps (only _svgImage) — admit them, or
+    // multi-page composite export silently drops every SVG layer.
+    const visibleLayers = layers.filter(l => l.visible && !l.isMaskFor &&
+      (l._processedCanvas || l._originalCanvas || (l.isSvg && l._svgImage) || l.isColorSeparation || l.isText));
     for (let li = 0; li < visibleLayers.length; li++) {
       const layer = visibleLayers[li];
       if (prog) {
